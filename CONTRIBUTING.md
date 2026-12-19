@@ -15,7 +15,7 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 ## 设计约束
 
 - `whale editor push` 必须等到内置 `write-chinese-tutorials` 的原文条目逐项确认完成。
-- 不要加入聊天口令、`UserPromptSubmit` 或“让用户回复核对通过”的流程。人工核对留在 Datawhale 编辑器。
+- 确认结果只能来自命令执行前对原 skill 条目的逐项核对。人工核对留在 Datawhale 编辑器。
 - 每项结果只能使用一次，并绑定课程内容、插件内置写作 skill 原文和完整命令。
 - 缺少原文条目、状态错误、依据为空或只写占位词时，必须拒绝。
 - 逐项依据只在内存中校验，不写入审计日志。

@@ -113,6 +113,18 @@ class ProjectLayoutTest(unittest.TestCase):
         self.assertNotIn("批准发布", readme)
         self.assertNotRegex(implementation, r"\bC\d{2}\b")
 
+    def test_current_docs_do_not_describe_removed_workflow_as_history(self) -> None:
+        for relative in ("README.md", "INSTALL.md", "GUARANTEE.md"):
+            text = (ROOT / relative).read_text(encoding="utf-8")
+            for obsolete in (
+                "不再要求用户",
+                "不注册 `UserPromptSubmit`",
+                "批准口令",
+                "批准入口",
+                "聊天批准",
+            ):
+                self.assertNotIn(obsolete, text, f"{relative} 含有旧流程说明：{obsolete}")
+
     def test_skill_contains_no_invented_checklist_codes(self) -> None:
         skill = (ROOT / "skills" / "write-chinese-tutorials" / "SKILL.md").read_text(
             encoding="utf-8"

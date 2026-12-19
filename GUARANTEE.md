@@ -1,6 +1,6 @@
 # Datawhale 审查门禁保证书
 
-这份保证书约束的是 Codex 向 Datawhale 提交课程改动前的逐项自检。人工核对只在 Datawhale 编辑器里进行。插件不把用户在聊天里说的“核对过了”当作审查，也不要求用户输入批准口令。
+这份保证书约束的是 Codex 向 Datawhale 提交课程改动前的逐项自检。人工核对只在 Datawhale 编辑器里进行。
 
 插件自带唯一的写作规范 `skills/write-chinese-tutorials/`。门禁逐字读取 skill 正文中的原则段落和列表项，不另外编写或改写写作规则。修改 skill 原文后，门禁会自动按新原文生成核对项目。
 

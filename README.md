@@ -5,7 +5,7 @@
 
 Datawhale 审查门禁是一个自包含的 Codex 插件。Codex 准备提交课程改动时，门禁会逐字读取插件内置的 `write-chinese-tutorials`，从原文提取每个原则段落和列表项，要求 Codex 逐项确认并提交依据。原文条目没有完整确认时，提交不会执行。
 
-人工核对发生在 Datawhale 编辑器里。插件不再要求用户在聊天里回复“批准”“核对通过”或类似口令。
+人工核对发生在 Datawhale 编辑器里。插件只负责提交前的逐项自检。
 
 这个仓库叫 `humanful-writer-plugin`，安装后的插件 ID 是 `datawhale-review-gate`。插件自带完整的 `write-chinese-tutorials` skill 和参考案例。Codex 中会显示为 `$datawhale-review-gate:write-chinese-tutorials`。
 
@@ -57,7 +57,7 @@ codex plugin list
 5. 全部通过后，Codex 可以原样重试一次刚才的命令。
 6. 修改进入 Datawhale 编辑器后，由你在编辑器里核对并决定是否应用。
 
-代理不能只写“已按 skill 检查”，也不应向用户索要聊天里的批准。你在聊天里回复“批准”不会作为审查依据，本插件也没有这样的批准入口。
+代理不能只写“已按 skill 检查”。它必须先提交原 skill 每个原文条目的状态和依据，再由你在 Datawhale 编辑器里核对实际修改。
 
 门禁把课程摘要、写作 skill 摘要、命令摘要、原文条目状态和决定写入 `~/.local/state/datawhale-review-gate/audit.jsonl`。记录不包含课程正文、用户消息正文、逐项依据或 whale 凭据。
 

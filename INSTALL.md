@@ -16,7 +16,7 @@ codex plugin add datawhale-review-gate@datawhale-review-gate
 codex plugin list
 ```
 
-插件列表应显示 `datawhale-review-gate@datawhale-review-gate`，当前版本为 `1.4.0`，状态为 `enabled: true`。
+插件列表应显示 `datawhale-review-gate@datawhale-review-gate`，当前版本为 `1.4.1`，状态为 `enabled: true`。
 
 ## 从本地源码安装
 
@@ -41,7 +41,7 @@ codex plugin list
 
 Codex 桌面版在“设置 > Hooks”中操作。
 
-本插件不注册 `UserPromptSubmit` hook，也不要求在聊天里输入批准口令。
+插件只注册 `PreToolUse` hook，在命令执行前检查逐项结果。人工核对在 Datawhale 编辑器里进行。
 
 ## 验证安装
 
@@ -73,4 +73,4 @@ hook 定义、脚本或内置写作 skill 变化后，Codex 会重新要求信�
 codex plugin remove datawhale-review-gate@datawhale-review-gate
 ```
 
-状态和审计记录保留在 `~/.local/state/datawhale-review-gate/`。如果不再需要，可以自行删除该目录。
+状态和审计记录保留在 `~/.local/state/datawhale-review-gate/`。确认不需要保留记录时，可以自行删除该目录。

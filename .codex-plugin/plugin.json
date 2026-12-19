@@ -1,6 +1,6 @@
 {
   "name": "datawhale-review-gate",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "内置 write-chinese-tutorials，提交前直接从原文提取条目并逐项自检，完成才允许 Codex 提交或撤销 Datawhale 课程修改。",
   "author": {
     "name": "jianuo"
