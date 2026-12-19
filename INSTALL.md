@@ -6,7 +6,7 @@
 - 终端能运行 `python3`，版本为 3.10 或更高。
 - 当前在 Linux 上验证。macOS 尚未实测。Windows 缺少所需文件锁，会拒绝提交。
 - `PATH` 中有 `whale`。
-- 不需要单独安装 `write-chinese-tutorials`。插件自带 skill、C01–C17 清单和 `references/` 案例。
+- 不需要单独安装 `write-chinese-tutorials`。插件自带 skill 原文和 `references/` 案例。
 
 ## 从 GitHub 安装
 
@@ -16,7 +16,7 @@ codex plugin add datawhale-review-gate@datawhale-review-gate
 codex plugin list
 ```
 
-插件列表应显示 `datawhale-review-gate@datawhale-review-gate`，当前版本为 `1.3.0`，状态为 `enabled: true`。
+插件列表应显示 `datawhale-review-gate@datawhale-review-gate`，当前版本为 `1.4.0`，状态为 `enabled: true`。
 
 ## 从本地源码安装
 

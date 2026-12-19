@@ -43,7 +43,7 @@ VALUE_OPTIONS = {
 PACKAGE_RE = re.compile(r"^@datawhale/whale-cli(?:@.+)?$")
 RUBRIC_ENV = "DATAWHALE_REVIEW_GATE_RUBRIC"
 SKILL_RELATIVE_PATH = Path("skills") / "write-chinese-tutorials"
-CHECKLIST_ITEM_RE = re.compile(r"^- \[ \] \*\*(C\d{2})[　 ]+([^*]+)\*\*[　 ]+(.+)$", re.MULTILINE)
+LIST_ITEM_RE = re.compile(r"^(?:[-*]|\d+\.)\s+(.+)$")
 VALID_REVIEW_STATUSES = {"pass", "fixed", "not_applicable"}
 GENERIC_EVIDENCE = {
     "ok", "pass", "passed", "done", "yes", "checked", "n/a", "na", "none", "-",
@@ -416,7 +416,7 @@ def rubric_skill_dir() -> Path:
 def rubric_digest(skill_dir: Path) -> tuple[Path, str]:
     skill_file = skill_dir / "SKILL.md"
     if not skill_file.is_file():
-        raise GateError(f"找不到插件内置的审批依据 {skill_file}，无法按 write-chinese-tutorials 审查")
+        raise GateError(f"找不到插件内置的审查依据 {skill_file}，无法按 write-chinese-tutorials 审查")
     active_files = [skill_file]
     references = skill_dir / "references"
     if references.is_dir():
@@ -449,7 +449,7 @@ def rubric_digest(skill_dir: Path) -> tuple[Path, str]:
                         digest.update(chunk)
             digest.update(b"\0")
     except OSError as exc:
-        raise GateError(f"无法读取审批依据 {skill_file}：{exc}") from exc
+        raise GateError(f"无法读取审查依据 {skill_file}：{exc}") from exc
     return skill_file, digest.hexdigest()
 
 
@@ -533,27 +533,96 @@ def command_digest(command: str) -> str:
     return hashlib.sha256(command.strip().encode("utf-8")).hexdigest()
 
 
-def checklist_items() -> list[dict[str, str]]:
+def _normalize_rule_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def skill_rules() -> list[dict[str, str]]:
+    """Extract rule paragraphs and list items verbatim from the bundled skill."""
     skill_file = rubric_skill_dir() / "SKILL.md"
     try:
-        text = skill_file.read_text(encoding="utf-8")
+        lines = skill_file.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
         raise GateError(f"无法读取插件内置写作 skill {skill_file}：{exc}") from exc
-    items: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for match in CHECKLIST_ITEM_RE.finditer(text):
-        item_id, title, requirement = match.groups()
-        if item_id in seen:
-            raise GateError(f"插件内置写作 skill 的清单编号重复：{item_id}")
-        seen.add(item_id)
-        items.append({
-            "id": item_id,
-            "title": title.strip(),
-            "requirement": requirement.strip(),
+
+    if lines and lines[0].strip() == "---":
+        try:
+            frontmatter_end = lines.index("---", 1)
+        except ValueError as exc:
+            raise GateError(f"插件内置写作 skill 的 frontmatter 不完整：{skill_file}") from exc
+        lines = lines[frontmatter_end + 1:]
+
+    rules: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    h2 = ""
+    h3 = ""
+    skip_section = False
+    in_code = False
+    paragraph: list[str] = []
+
+    def add_rule(raw_text: str) -> None:
+        normalized = _normalize_rule_text(raw_text)
+        if not normalized:
+            return
+        section = " / ".join(part for part in (h2, h3) if part)
+        token = f"{section}\0{normalized}"
+        source_id = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+        if source_id in seen_ids:
+            raise GateError(f"插件内置写作 skill 出现重复原文条目：{source_id}")
+        seen_ids.add(source_id)
+        rules.append({
+            "source_id": source_id,
+            "section": section,
+            "text": normalized,
         })
-    if not items:
-        raise GateError(f"插件内置写作 skill {skill_file} 没有可执行的逐项确认清单")
-    return items
+
+    def flush_paragraph() -> None:
+        if paragraph:
+            add_rule(" ".join(paragraph))
+            paragraph.clear()
+
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            flush_paragraph()
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        if not stripped:
+            flush_paragraph()
+            continue
+        heading = re.match(r"^(#{1,3})\s+(.+)$", stripped)
+        if heading:
+            flush_paragraph()
+            level, title = heading.groups()
+            if level == "#":
+                h2 = ""
+                h3 = ""
+                skip_section = False
+            elif level == "##":
+                h2 = title.strip()
+                h3 = ""
+                skip_section = ("历史案例索引" in h2) or ("提交前逐项确认" in h2)
+            else:
+                h3 = title.strip()
+            continue
+        if skip_section:
+            continue
+        if stripped.startswith(">") or stripped.startswith("|"):
+            flush_paragraph()
+            continue
+        list_item = LIST_ITEM_RE.match(stripped)
+        if list_item:
+            flush_paragraph()
+            add_rule(list_item.group(1))
+            continue
+        paragraph.append(stripped)
+
+    flush_paragraph()
+    if not rules:
+        raise GateError(f"插件内置写作 skill {skill_file} 没有可核对的原文条目")
+    return rules
 
 
 def review_file(root: Path, session: str) -> Path:
@@ -611,47 +680,48 @@ def parse_review_submission(command: str, payload: dict[str, Any]) -> tuple[bool
     return True, parsed
 
 
-def validate_checks(payload: dict[str, Any], items: list[dict[str, str]]) -> list[dict[str, str]]:
+def validate_checks(payload: dict[str, Any], rule_items: list[dict[str, str]]) -> list[dict[str, str]]:
     raw_checks = payload.get("checks")
     if not isinstance(raw_checks, list):
         raise GateError('逐项结果必须提供 `{"checks": [...]}` 数组')
-    expected = {item["id"]: item for item in items}
+    expected = {item["source_id"]: item for item in rule_items}
     seen: set[str] = set()
     validated: list[dict[str, str]] = []
     for index, raw in enumerate(raw_checks, start=1):
         if not isinstance(raw, dict):
             raise GateError(f"checks 第 {index} 项不是对象")
-        item_id = raw.get("id")
-        if not isinstance(item_id, str) or item_id not in expected:
-            raise GateError(f"checks 第 {index} 项使用了未知编号：{item_id!r}")
-        if item_id in seen:
-            raise GateError(f"编号 {item_id} 重复填写")
-        seen.add(item_id)
+        source_id = raw.get("source_id")
+        if not isinstance(source_id, str) or source_id not in expected:
+            raise GateError(f"checks 第 {index} 项使用了未知原文条目：{source_id!r}")
+        if source_id in seen:
+            raise GateError(f"原文条目 {source_id} 重复填写")
+        seen.add(source_id)
         status = raw.get("status")
         if status not in VALID_REVIEW_STATUSES:
             raise GateError(
-                f"{item_id} 的 status 必须是 pass、fixed 或 not_applicable，实际为 {status!r}"
+                f"原文条目 {source_id} 的 status 必须是 pass、fixed 或 not_applicable，实际为 {status!r}"
             )
         evidence = raw.get("evidence")
         if not isinstance(evidence, str):
-            raise GateError(f"{item_id} 必须填写 evidence 字符串")
+            raise GateError(f"原文条目 {source_id} 必须填写 evidence 字符串")
         evidence = " ".join(evidence.split()).strip()
         normalized = evidence.strip("。.!！ ").lower()
         if len(evidence) < 4 or normalized in GENERIC_EVIDENCE:
             raise GateError(
-                f"{item_id} 的 evidence 太空泛。请写明核对的具体文件、段落、命令或实际观察。"
+                f"原文条目 {source_id} 的 evidence 太空泛。请写明核对的具体文件、段落、命令或实际观察。"
             )
         validated.append({
-            "id": item_id,
-            "title": expected[item_id]["title"],
+            "source_id": source_id,
+            "section": expected[source_id]["section"],
+            "text": expected[source_id]["text"],
             "status": status,
             "evidence": evidence,
         })
-    missing = [item["id"] for item in items if item["id"] not in seen]
+    missing = [item["source_id"] for item in rule_items if item["source_id"] not in seen]
     if missing:
-        raise GateError("以下清单项没有填写结果：" + "、".join(missing))
-    if len(validated) != len(items):
-        raise GateError("清单结果数量与插件内置写作 skill 不一致")
+        raise GateError("以下原文条目没有填写结果：" + "、".join(missing))
+    if len(validated) != len(rule_items):
+        raise GateError("原文条目数量与插件内置写作 skill 不一致")
     return validated
 
 
@@ -659,7 +729,7 @@ def review_summary(validated: list[dict[str, str]]) -> dict[str, Any]:
     canonical = json.dumps(validated, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return {
         "digest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
-        "items": {item["id"]: item["status"] for item in validated},
+        "items": {item["source_id"]: item["status"] for item in validated},
         "count": len(validated),
     }
 
@@ -701,7 +771,7 @@ def handle_review_submission(payload: dict[str, Any], review_payload: dict[str, 
             })
             return deny_pre_tool(
                 "Datawhale 审查门禁没有找到待审查的提交。先运行一次被拦下的 whale 提交命令，"
-                "再按同类清单逐项检查。"
+                "再按内置 skill 原文逐项检查。"
             )
         course = Path(str(pending.get("course_root", "")))
         if not course.is_dir():
@@ -740,7 +810,7 @@ def handle_review_submission(payload: dict[str, Any], review_payload: dict[str, 
             )
 
         try:
-            validated = validate_checks(review_payload, checklist_items())
+            validated = validate_checks(review_payload, skill_rules())
         except GateError as exc:
             append_audit(root, {
                 "event": "review_submitted",
@@ -776,16 +846,19 @@ def handle_review_submission(payload: dict[str, Any], review_payload: dict[str, 
         return allow_silently()
 
 
-def review_reminder(items: list[dict[str, str]]) -> list[str]:
+def review_reminder(rule_items: list[dict[str, str]]) -> list[str]:
     script = Path(__file__).resolve()
-    c01 = items[0]["id"] if items else "C01"
+    first_id = rule_items[0]["source_id"] if rule_items else "a1b2c3d4e5f6"
     lines = [
-        "必须逐项确认：",
-        *[f"- {item['id']}　{item['title']}" for item in items],
+        "以下条目逐字提取自插件内置的 SKILL.md。插件没有另写写作标准：",
+        *[
+            f"- `{item['source_id']}`｜{item['section']}｜{item['text']}"
+            for item in rule_items
+        ],
         "完成对实际文件、diff 和验证结果的检查后，运行下面这一条命令提交逐项结果：",
         f"python3 {script} submit-review --json '<JSON>'",
-        f'JSON 格式：{{"checks":[{{"id":"{c01}","status":"pass","evidence":"具体文件、段落或验证依据"}}]}}',
-        "所有清单编号都必须出现一次。status 只能是 pass、fixed 或 not_applicable。"
+        f'JSON 格式：{{"checks":[{{"source_id":"{first_id}","status":"pass","evidence":"具体文件、段落或验证依据"}}]}}',
+        "所有原文条目都必须出现一次。status 只能是 pass、fixed 或 not_applicable。"
         "evidence 不能为空或只写“已检查”“通过”。发现问题的项目须先修正，再记为 fixed 或 pass。",
         "门禁接受逐项结果后，原样重试刚才被拦下的 whale 命令。",
         "人工核对在 Datawhale 编辑器里进行。不要向用户索要聊天里的“批准”或“核对确认”。",
@@ -830,7 +903,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
     rubric_short = rubric_sha256[:12]
     command_sha256 = command_digest(command)
     kind = guarded["kind"]
-    items = checklist_items()
+    rule_items = skill_rules()
     root = state_root()
 
     with state_lock(root):
@@ -851,14 +924,14 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
             review = pending.get("review")
             review_valid = isinstance(review, dict)
             if review_valid:
-                expected_ids = [item["id"] for item in items]
+                expected_ids = [item["source_id"] for item in rule_items]
                 stored_items = review.get("items")
                 review_valid = (
                     isinstance(stored_items, dict)
                     and set(stored_items) == set(expected_ids)
                     and len(stored_items) == len(expected_ids)
                     and all(status in VALID_REVIEW_STATUSES for status in stored_items.values())
-                    and review.get("count") == len(items)
+                    and review.get("count") == len(rule_items)
                     and isinstance(review.get("digest"), str)
                     and len(review.get("digest", "")) == 64
                 )
@@ -866,7 +939,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
                 path.unlink(missing_ok=True)
                 append_audit(root, {
                     "event": "pre_tool_use",
-                    "decision": "allowed_after_checklist",
+                    "decision": "allowed_after_source_review",
                     "kind": kind,
                     "course_root": str(course),
                     "digest": digest,
@@ -896,7 +969,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
         write_json(path, pending_record)
         append_audit(root, {
             "event": "pre_tool_use",
-            "decision": "denied_needs_checklist",
+            "decision": "denied_needs_source_review",
             "kind": kind,
             "course_root": str(course),
             "digest": digest,
@@ -915,7 +988,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
             f"- {rubric_path}（版本摘要 {rubric_short}，包含 SKILL.md 和 references 下的活动文件）",
             "- 在 Codex 中调用 `$datawhale-review-gate:write-chinese-tutorials`。",
             "- 不要改用用户目录中的同名 skill。",
-            *review_reminder(items),
+            *review_reminder(rule_items),
             "课程内容、内置 skill 或命令任一变化后，已经记录的逐项结果都会失效。",
             "用户的人工核对会在 Datawhale 编辑器里查看提交后的修改。",
         ]

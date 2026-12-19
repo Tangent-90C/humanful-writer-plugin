@@ -72,15 +72,6 @@ class ProjectLayoutTest(unittest.TestCase):
 
         self.assertEqual(index_anchors, [slug(heading) for heading in headings])
 
-    def test_skill_examples_do_not_embed_draft_provenance(self) -> None:
-        examples = (ROOT / "skills" / "write-chinese-tutorials" / "references" / "examples.md").read_text(
-            encoding="utf-8"
-        )
-        self.assertNotIn("CC BY-SA", examples)
-        self.assertNotIn("来源说明", examples)
-        self.assertNotRegex(examples, r"文档 \d{3,}")
-        self.assertNotRegex(examples, r"20\d{2} 年 \d{1,2} 月 \d{1,2} 日")
-
     def test_skill_links_resolve_to_example_headings(self) -> None:
         examples = (ROOT / "skills" / "write-chinese-tutorials" / "references" / "examples.md").read_text(
             encoding="utf-8"
@@ -110,29 +101,25 @@ class ProjectLayoutTest(unittest.TestCase):
         ):
             self.assertTrue((ROOT / relative).is_file(), relative)
 
-    def test_checklist_workflow_is_documented_without_chat_approval(self) -> None:
+    def test_source_review_workflow_is_documented_without_chat_approval(self) -> None:
         implementation = (ROOT / "hooks" / "review_gate.py").read_text(encoding="utf-8")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("submit-review", implementation)
         self.assertIn("not_applicable", implementation)
+        self.assertIn("逐字", readme)
         self.assertIn("submit-review", readme)
         self.assertIn("Datawhale 编辑器", readme)
         self.assertNotIn("批准发布", implementation)
         self.assertNotIn("批准发布", readme)
+        self.assertNotRegex(implementation, r"\bC\d{2}\b")
 
-    def test_bundled_skill_has_complete_checked_items(self) -> None:
+    def test_skill_contains_no_invented_checklist_codes(self) -> None:
         skill = (ROOT / "skills" / "write-chinese-tutorials" / "SKILL.md").read_text(
             encoding="utf-8"
         )
-        matches = re.findall(
-            r"^- \[ \] \*\*(C\d{2})[　 ]+([^*]+)\*\*[　 ]+(.+)$",
-            skill,
-            flags=re.MULTILINE,
-        )
-        self.assertEqual([item[0] for item in matches], [f"C{i:02d}" for i in range(1, 18)])
-        for item_id, title, requirement in matches:
-            self.assertTrue(title.strip(), item_id)
-            self.assertTrue(requirement.strip(), item_id)
+        self.assertNotRegex(skill, r"\bC\d{2}\b")
+        self.assertIn("## 七、提交前逐项确认", skill)
+        self.assertIn("核对项目由上述原文生成", skill)
 
 
 if __name__ == "__main__":

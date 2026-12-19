@@ -14,10 +14,10 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 ## 设计约束
 
-- `whale editor push` 必须等到内置 `write-chinese-tutorials` 清单逐项填写完成。
-- 批准不存在。不要再加入聊天口令、`UserPromptSubmit` 或“让用户回复核对通过”的流程。
-- 每项结果只能使用一次，并绑定课程内容、插件内置写作 skill 和完整命令。
-- 缺少清单项、状态错误、依据为空或只写占位词时，必须拒绝。
+- `whale editor push` 必须等到内置 `write-chinese-tutorials` 的原文条目逐项确认完成。
+- 不要加入聊天口令、`UserPromptSubmit` 或“让用户回复核对通过”的流程。人工核对留在 Datawhale 编辑器。
+- 每项结果只能使用一次，并绑定课程内容、插件内置写作 skill 原文和完整命令。
+- 缺少原文条目、状态错误、依据为空或只写占位词时，必须拒绝。
 - 逐项依据只在内存中校验，不写入审计日志。
 - 缺少必要文件、文件锁或状态时，必须拒绝提交。
 - 删除内容前不要把浏览器操作或 Codex 之外执行的命令写成插件能够保证的行为。

@@ -14,7 +14,7 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 GATE = PLUGIN / "hooks" / "review_gate.py"
-CHECK_IDS = ["C01", "C02", "C03"]
+SOURCE_ID_RE = re.compile(r"^- `([0-9a-f]{12})`｜", re.MULTILINE)
 
 
 class GateTest(unittest.TestCase):
@@ -27,14 +27,24 @@ class GateTest(unittest.TestCase):
         (self.course / "lesson.md").write_text("第一版\n", encoding="utf-8")
         self.skill_dir = base / "skills" / "write-chinese-tutorials"
         (self.skill_dir / "references").mkdir(parents=True)
-        (self.skill_dir / "SKILL.md").write_text(
-            "# write-chinese-tutorials\n\n"
-            "## 提交前逐项确认\n\n"
-            "- [ ] **C01　读者起点**　只使用读者已经看到的条件。\n"
-            "- [ ] **C02　细节作用**　细节要说明因果或提供依据。\n"
-            "- [ ] **C03　真实证据**　未验证的内容必须标明。\n",
-            encoding="utf-8",
+        self.skill_text = (
+            "---\n"
+            "name: write-chinese-tutorials\n"
+            "---\n\n"
+            "# 中文技术教程写作与审查\n\n"
+            "## 一、核心写作原则\n\n"
+            "**站在第一次读到这里的人身边。** 只使用读者已经看到的条件。\n\n"
+            "- 必要细节要解释因果或提供判断依据。\n\n"
+            "## 二、设计一篇教程\n\n"
+            "**按理解所需的先后顺序安排章节。** 必要知识出现在用到之前。\n\n"
+            "## 三、写好一段讲解\n\n"
+            "**沿着行动者讲。** 分清模型、程序、助手和用户。\n\n"
+            "## 六、历史案例索引\n\n"
+            "- [01　示例](references/examples.md)\n\n"
+            "## 七、提交前逐项确认\n\n"
+            "本节只说明提交前确认流程，不作为写作规则。\n"
         )
+        (self.skill_dir / "SKILL.md").write_text(self.skill_text, encoding="utf-8")
         (self.skill_dir / "references" / "examples.md").write_text("# examples\n", encoding="utf-8")
         self.state = base / "state"
         self.fake_whale = base / "whale"
@@ -81,18 +91,22 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
         return result["hookSpecificOutput"]["permissionDecisionReason"]
 
+    def source_ids(self, reason: str) -> list[str]:
+        return SOURCE_ID_RE.findall(reason)
+
     def checks(
         self,
+        source_ids: list[str],
         status: str = "pass",
         evidence_prefix: str = "已核对 lesson.md 对应段落",
     ) -> list[dict[str, str]]:
         return [
             {
-                "id": item_id,
+                "source_id": source_id,
                 "status": status,
-                "evidence": f"{item_id}：{evidence_prefix}。",
+                "evidence": f"{source_id}：{evidence_prefix}。",
             }
-            for item_id in CHECK_IDS
+            for source_id in source_ids
         ]
 
     def submit_review(
@@ -120,54 +134,63 @@ class GateTest(unittest.TestCase):
         command: str = "whale editor push -m ok",
         session: str = "session-a",
         checks: list[dict[str, object]] | None = None,
-    ) -> None:
-        self.request_review(command, session)
-        submitted = self.submit_review(checks or self.checks(), session)
+    ) -> list[str]:
+        reason = self.request_review(command, session)
+        source_ids = self.source_ids(reason)
+        submitted = self.submit_review(checks or self.checks(source_ids), session)
         self.assertIsNone(submitted)
+        return source_ids
 
-    def test_push_requires_checklist_not_chat_approval(self) -> None:
+    def test_push_uses_verbatim_skill_items_not_chat_approval(self) -> None:
         reason = self.request_review()
-        self.assertIn("逐项", reason)
-        self.assertIn("C01", reason)
-        self.assertIn("C03", reason)
+        source_ids = self.source_ids(reason)
+        self.assertEqual(len(source_ids), 4)
+        self.assertIn("站在第一次读到这里的人身边。", reason)
+        self.assertIn("必要细节要解释因果或提供判断依据。", reason)
         self.assertIn("Datawhale 编辑器", reason)
         self.assertNotIn("批准发布", reason)
+        self.assertNotRegex(reason, r"\bC\d{2}\b")
+        self.assertNotIn("本节只说明提交前确认流程", reason)
+        self.assertNotIn("01　示例", reason)
 
-    def test_complete_checklist_allows_one_matching_push(self) -> None:
+    def test_complete_source_items_allow_one_matching_push(self) -> None:
         self.complete_review()
         first = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
         self.assertIsNone(first)
         second = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
         self.deny_reason(second)
 
-    def test_missing_checklist_item_is_blocked(self) -> None:
-        self.request_review()
-        result = self.submit_review(self.checks()[:-1])
-        self.assertIn("C03", self.deny_reason(result))
+    def test_missing_source_item_is_blocked(self) -> None:
+        reason = self.request_review()
+        source_ids = self.source_ids(reason)
+        result = self.submit_review(self.checks(source_ids[:-1]))
+        self.assertIn(source_ids[-1], self.deny_reason(result))
         self.deny_reason(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
 
     def test_invalid_status_or_generic_evidence_is_blocked(self) -> None:
-        self.request_review()
-        failed = self.checks()
+        reason = self.request_review()
+        source_ids = self.source_ids(reason)
+        failed = self.checks(source_ids)
         failed[0]["status"] = "fail"
         self.assertIn("pass、fixed 或 not_applicable", self.deny_reason(self.submit_review(failed)))
 
-        generic = self.checks()
+        generic = self.checks(source_ids)
         generic[0]["evidence"] = "已检查"
         self.assertIn("太空泛", self.deny_reason(self.submit_review(generic)))
 
     def test_not_applicable_needs_specific_reason(self) -> None:
-        self.request_review()
-        checks = self.checks()
+        reason = self.request_review()
+        source_ids = self.source_ids(reason)
+        checks = self.checks(source_ids)
         checks[0] = {
-            "id": "C01",
+            "source_id": source_ids[0],
             "status": "not_applicable",
-            "evidence": "本次只改截图裁切，不改标题和读者起点。",
+            "evidence": "本次只改截图裁切，不改动作者说明。",
         }
         self.assertIsNone(self.submit_review(checks))
         self.assertIsNone(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
 
-    def test_changed_command_cannot_reuse_checklist(self) -> None:
+    def test_changed_command_cannot_reuse_review(self) -> None:
         self.complete_review("whale editor push -m first")
         self.deny_reason(
             self.run_gate("pre-tool-use", self.payload("whale editor push -m second"))
@@ -182,29 +205,41 @@ class GateTest(unittest.TestCase):
         self.deny_reason(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
 
     def test_file_change_before_submission_invalidates_pending(self) -> None:
-        self.request_review()
+        reason = self.request_review()
+        source_ids = self.source_ids(reason)
         (self.course / "lesson.md").write_text("第二版\n", encoding="utf-8")
-        result = self.submit_review(self.checks())
+        result = self.submit_review(self.checks(source_ids))
         self.assertIn("已经变化", self.deny_reason(result))
         self.complete_review()
         self.assertIsNone(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
 
     def test_skill_change_invalidates_pending_and_completed_review(self) -> None:
-        self.request_review()
-        with (self.skill_dir / "SKILL.md").open("a", encoding="utf-8") as handle:
-            handle.write("\n补充规则。\n")
-        self.assertIn("已经变化", self.deny_reason(self.submit_review(self.checks())))
+        reason = self.request_review()
+        source_ids = self.source_ids(reason)
+        new_skill = self.skill_text.replace(
+            "只使用读者已经看到的条件。",
+            "只使用读者刚刚已经看到的条件。",
+        )
+        (self.skill_dir / "SKILL.md").write_text(new_skill, encoding="utf-8")
+        self.assertIn("已经变化", self.deny_reason(self.submit_review(self.checks(source_ids))))
 
         self.complete_review()
         (self.skill_dir / "references" / "examples.md").write_text("# changed\n", encoding="utf-8")
         self.deny_reason(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
+
+    def test_missing_skill_fails_closed(self) -> None:
+        self.env["DATAWHALE_REVIEW_GATE_RUBRIC"] = str(self.skill_dir.parent / "missing")
+        reason = self.deny_reason(
+            self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
+        )
+        self.assertIn("找不到插件内置的审查依据", reason)
 
     def test_whale_metadata_does_not_invalidate_review(self) -> None:
         self.complete_review()
         (self.course / ".whale" / "metadata.json").write_text("{}", encoding="utf-8")
         self.assertIsNone(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
 
-    def test_concurrent_push_consumes_checklist_only_once(self) -> None:
+    def test_concurrent_push_consumes_review_only_once(self) -> None:
         self.complete_review()
         raw = json.dumps(self.payload("whale editor push -m ok"), ensure_ascii=False)
         processes = [
@@ -253,7 +288,7 @@ class GateTest(unittest.TestCase):
             "pre-tool-use",
             self.payload("npx -y @datawhale/whale-cli@latest editor push -m ok"),
         )
-        self.assertIn("逐项", self.deny_reason(result))
+        self.assertIn("逐字提取", self.deny_reason(result))
 
     def test_dir_option_selects_the_course_being_reviewed(self) -> None:
         outside = Path(self.temp.name) / "outside"
@@ -271,15 +306,17 @@ class GateTest(unittest.TestCase):
         )
         self.assertIn("单独一条命令", self.deny_reason(self.run_gate("pre-tool-use", self.payload(command))))
 
-    def test_audit_does_not_store_checklist_evidence(self) -> None:
+    def test_audit_does_not_store_evidence(self) -> None:
         secret = "PRIVATE-EVIDENCE-CONTENT"
-        self.complete_review(checks=self.checks(evidence_prefix=secret))
+        reason = self.request_review()
+        source_ids = self.source_ids(reason)
+        self.assertIsNone(self.submit_review(self.checks(source_ids, evidence_prefix=secret)))
         self.assertIsNone(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
         audit = (self.state / "audit.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(secret, audit)
         records = [json.loads(line) for line in audit.splitlines()]
         self.assertTrue(any(record.get("decision") == "accepted" for record in records))
-        self.assertTrue(any(record.get("decision") == "allowed_after_checklist" for record in records))
+        self.assertTrue(any(record.get("decision") == "allowed_after_source_review" for record in records))
 
     def test_malformed_hook_input_fails_closed(self) -> None:
         self.deny_reason(self.run_gate("pre-tool-use", "not-json"))
