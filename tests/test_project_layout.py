@@ -59,6 +59,19 @@ class ProjectLayoutTest(unittest.TestCase):
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, rf"(?m)^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$")
 
+    def test_repository_community_files_exist(self) -> None:
+        for relative in (
+            "CONTRIBUTING.md",
+            "SECURITY.md",
+            "README.md",
+            "INSTALL.md",
+            "RELEASING.md",
+            ".github/PULL_REQUEST_TEMPLATE.md",
+            ".github/ISSUE_TEMPLATE/bug_report.yml",
+            ".github/ISSUE_TEMPLATE/feature_request.yml",
+        ):
+            self.assertTrue((ROOT / relative).is_file(), relative)
+
     def test_documented_approval_phrase_matches_implementation(self) -> None:
         implementation = (ROOT / "hooks" / "review_gate.py").read_text(encoding="utf-8")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

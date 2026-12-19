@@ -1,0 +1,43 @@
+name: 问题报告
+description: 报告门禁误拦、漏拦、安装失败或行为不符
+title: "[问题] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请删除课程正文、whale 令牌、`.whale/` 文件和私有凭据。安全问题请使用下方的私下报告入口。
+  - type: input
+    id: version
+    attributes:
+      label: 插件版本
+      placeholder: "1.2.0"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 请写明 Codex 版本、操作系统和 Python 版本。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 给出最小命令或步骤，不要附带真实课程正文。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 贴出已经去掉令牌和私有内容的提示或日志。
+    validations:
+      required: true

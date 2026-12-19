@@ -1,5 +1,8 @@
 # Datawhale 审查门禁
 
+[![CI](https://github.com/Tangent-90C/humanful-writer-plugin/actions/workflows/test.yml/badge.svg)](https://github.com/Tangent-90C/humanful-writer-plugin/actions/workflows/test.yml)
+[![License](https://img.shields.io/github/license/Tangent-90C/humanful-writer-plugin)](LICENSE)
+
 Datawhale 审查门禁是一个自包含的 Codex 插件。它会在提交课程改动前停下，要求你查看实际差异，再针对当前内容作一次性批准。
 
 这个仓库叫 `humanful-writer-plugin`，安装后的插件 ID 是 `datawhale-review-gate`。插件自带完整的 `write-chinese-tutorials` skill，包括写作规则和案例。Codex 中会显示为 `$datawhale-review-gate:write-chinese-tutorials`。门禁直接读取这份内置副本，不要求你另外安装同名 skill。
@@ -71,6 +74,7 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 ```text
 .codex-plugin/plugin.json          Codex 插件清单
+.github/                           CI、issue 模板和拉取请求检查表
 .agents/plugins/marketplace.json   仓库级插件市场，用于直接安装
 plugin.json                        通用插件身份信息
 hooks/hooks.json                   Codex 生命周期 hook 注册

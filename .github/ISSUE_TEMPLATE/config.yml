@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私下报告安全问题
+    url: https://github.com/Tangent-90C/humanful-writer-plugin/security/advisories/new
+    about: 请勿在公开 issue 中披露绕过方式、令牌或私有课程内容。
