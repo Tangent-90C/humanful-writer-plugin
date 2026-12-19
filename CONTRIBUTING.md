@@ -1,29 +1,29 @@
-# Contributing
+# 贡献指南
 
-Thanks for helping improve Datawhale Review Gate.
+欢迎帮助改进 Datawhale 审查门禁。
 
-## Before opening a pull request
+## 提交前
 
-Run the full test suite:
+运行完整测试：
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-Keep each pull request focused on one behavior change. Include a regression test whenever you change command parsing, digest calculation, approval state, user-prompt handling, or fail-closed behavior.
+每个拉取请求尽量只解决一件事。只要修改了命令解析、摘要计算、审批状态、用户消息处理或失败关闭行为，就应补充回归测试。
 
-## Design constraints
+## 设计约束
 
-- Keep approval bound to both the course contents and the current `write-chinese-tutorials` skill.
-- Keep approvals single-use and tied to the real user prompt.
-- Fail closed when required files, locks, or state are unavailable.
-- Never store course contents, message text, tokens, or whale credentials in the audit log.
-- Do not add a second writing checklist. Writing criteria belong in `write-chinese-tutorials`.
-- Do not weaken compound-command or shell-indirection checks without tests showing the boundary remains safe.
-- Preserve the documented scope. Browser clicks and commands run outside Codex are not covered by this plugin.
+- 批准必须同时绑定课程内容和当前 `write-chinese-tutorials` skill。
+- 批准只能使用一次，并来自真实的用户消息。
+- 缺少必要文件、文件锁或状态时，必须拒绝提交。
+- 审计日志不得保存课程正文、用户消息正文、令牌或 whale 凭据。
+- 不要在本项目中增加第二份写作清单。写作标准属于 `write-chinese-tutorials`。
+- 未经测试证明边界仍然安全，不得削弱复合命令或 shell 间接调用的检查。
+- 保持已说明的覆盖范围。浏览器点击和 Codex 之外执行的命令不属于此插件。
 
-## Documentation and releases
+## 文档和发布
 
-Update `CHANGELOG.md` and the version fields in `.codex-plugin/plugin.json` for user-visible releases. Update `README.md` and `INSTALL.md` when installation, trust, or supported-platform behavior changes.
+产生用户可见变化时，同步更新 `CHANGELOG.md` 和 `.codex-plugin/plugin.json` 中的版本号。安装、信任或平台行为变化时，同步更新 `README.md` 和 `INSTALL.md`。
 
-Use semantic versioning. A change that can invalidate existing approval records or require new hook trust deserves a clear changelog entry.
+版本号遵循语义化版本规范。如果改动会让现有批准失效，或者要求用户重新信任 hook，应在更新记录中写清楚。

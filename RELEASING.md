@@ -1,16 +1,16 @@
-# Releasing
+# 发布流程
 
-This repository is installed directly as a Codex plugin. A release is a Git tag plus a matching plugin version.
+本仓库直接作为 Codex 插件安装。一次发布由一个 Git 标签和对应的插件版本组成。
 
-1. Update the version in `.codex-plugin/plugin.json`.
-2. Move the unreleased notes in `CHANGELOG.md` under the new dated version.
-3. Run the full checks.
+1. 更新 `.codex-plugin/plugin.json` 中的版本号。
+2. 把 `CHANGELOG.md` 中尚未发布的说明移到新的日期版本下。
+3. 运行完整检查。
 
    ```bash
    python3 -m unittest discover -s tests -p 'test_*.py' -v
    ```
 
-4. Test installation in an isolated Codex home.
+4. 在隔离的 Codex 配置目录中测试安装。
 
    ```bash
    export CODEX_HOME="$(mktemp -d)"
@@ -19,7 +19,7 @@ This repository is installed directly as a Codex plugin. A release is a Git tag 
    codex plugin list
    ```
 
-5. Commit the release and create a signed or annotated tag such as `v1.1.0`.
-6. Publish the Git repository and release notes.
+5. 提交发布内容，并创建带签名的附注标签，例如 `v1.1.0`。
+6. 推送 Git 仓库和发布说明。
 
-Do not change hook behavior or the version without noting the new hook trust requirement in the release notes. Codex asks users to review hook changes before running an updated hook.
+修改 hook 行为或版本号时，要在发布说明中提醒用户重新信任 hook。Codex 会要求用户检查更新后的 hook，然后才允许运行。

@@ -1,32 +1,32 @@
-# Datawhale Review Gate
+# Datawhale 审查门禁
 
-A Codex plugin that stops course changes from being submitted before the user has reviewed the actual diff and given one-time approval.
+一个 Codex 插件。它在提交 Datawhale 课程改动前强制停下，要求用户先看清实际差异，再针对当前内容作一次性批准。
 
-The writing standard is not duplicated in this repository. The gate binds the current `$write-chinese-tutorials` skill together with the course content it reviewed. If either changes, the approval becomes invalid.
+本仓库不另写一套写作标准。审批依据直接绑定当前的 `$write-chinese-tutorials` skill。课程内容或写作 skill 任一发生变化，原批准都会失效。
 
-## What it does
+## 它能做什么
 
-- Intercepts `whale editor push` and `whale editor changes undo` when Codex runs them through Bash.
-- Denies an unapproved call and returns the course digest, writing-skill path and version digest, and the changes reported by `whale editor diff --json`.
-- Accepts approval only from a real user prompt containing the exact one-time phrase.
-- Consumes an approval after one matching command.
-- Invalidates approval when any course file or active writing-skill file changes.
-- Rejects compound commands, variables, sub-shells, shell wrappers, and indirect execution.
-- Fails closed when the course, writing skill, lock, or gate state cannot be read.
+- 拦截 Codex 通过 Bash 执行的 `whale editor push` 和 `whale editor changes undo`。
+- 未获批准时，返回课程摘要、`write-chinese-tutorials` 路径和版本摘要，以及 `whale editor diff --json` 列出的改动。
+- 只接受用户在真实消息中输入的一次性批准口令。
+- 批准只能使用一次。每次放行后立即失效。
+- 课程文件或写作 skill 的生效文件变化后，批准立即失效。
+- 拒绝复合命令、变量、子 shell、shell 包装和间接调用。
+- 找不到课程、写作 skill、文件锁或状态文件时，选择拒绝，不放行。
 
-See [GUARANTEE.md](GUARANTEE.md) for the full promise and scope.
+完整承诺和边界见 [GUARANTEE.md](GUARANTEE.md)。
 
-## Requirements
+## 运行要求
 
-- Codex CLI or desktop app with plugin and lifecycle-hook support. Verified with Codex CLI 0.178.0.
-- Python 3.10 or newer on `PATH`.
-- POSIX file locking, currently verified on Linux and intended for Linux and macOS.
-- The `whale` CLI for Datawhale editor operations.
-- The `write-chinese-tutorials` skill installed under `$CODEX_HOME/skills/write-chinese-tutorials/`, normally `~/.codex/skills/write-chinese-tutorials/`.
+- 支持插件和生命周期 hook 的 Codex。已在 Codex CLI 0.178.0 上验证。
+- `PATH` 中有 Python 3.10 或更高版本。
+- 支持 POSIX 文件锁。目前验证平台为 Linux，面向 Linux 和 macOS。
+- `PATH` 中有 `whale` 命令。
+- 已安装 `write-chinese-tutorials` skill。默认位置是 `~/.codex/skills/write-chinese-tutorials/`。
 
-## Install
+## 安装
 
-From this checkout:
+在本地仓库执行：
 
 ```bash
 codex plugin marketplace add /home/jianuo/CODE/datawhale-review-gate
@@ -34,54 +34,54 @@ codex plugin add datawhale-review-gate@datawhale-review-gate
 codex plugin list
 ```
 
-After publishing the repository, the marketplace command can use its Git address instead of a local path.
+仓库发布到 GitHub 后，也可以用 Git 地址替代本地路径。
 
-Open a new Codex session and run `/hooks`. Review the two hooks from `datawhale-review-gate@datawhale-review-gate` and trust them. In the desktop app, use **Settings > Hooks**. Installation alone does not trust a non-managed hook.
+打开新的 Codex 会话，执行 `/hooks`，检查并信任 `datawhale-review-gate@datawhale-review-gate` 的两条 hook。桌面版在“设置 > Hooks”中确认。只安装插件不会自动信任非托管 hook。
 
-See [INSTALL.md](INSTALL.md) for verification, upgrade, and removal steps.
+验证、更新和卸载步骤见 [INSTALL.md](INSTALL.md)。
 
-## Approval flow
+## 审批流程
 
-1. Codex runs `whale editor diff --json` and reviews the change with `$write-chinese-tutorials`.
-2. Codex shows the user the real changes, validation evidence, unverified items, and the gate's content and skill digests.
-3. Codex tries `whale editor push -m ...` and the gate blocks it.
-4. The user replies with the exact phrase printed by the gate, for example `批准发布 12ab34cd56ef`.
-5. Codex can run the single blocked command once. The approval is then consumed.
+1. Codex 运行 `whale editor diff --json`，并按 `$write-chinese-tutorials` 审查改动。
+2. Codex 向用户展示真实差异、验证证据、未验证项，以及门禁给出的内容摘要和规范版本摘要。
+3. Codex 尝试运行 `whale editor push -m ...`，门禁将其拦下。
+4. 用户回复门禁给出的完整口令，例如 `批准发布 12ab34cd56ef`。
+5. Codex 可以执行一次刚才被拦下的命令，随后批准立即失效。
 
-The hook records course and skill digests, decisions, and timestamps in `~/.local/state/datawhale-review-gate/audit.jsonl`. It does not record course text, message text, or whale credentials.
+hook 把课程摘要、规范摘要、决定和时间写入 `~/.local/state/datawhale-review-gate/audit.jsonl`。记录不包含课程正文、用户消息正文或 whale 凭据。
 
-## Scope and limits
+## 范围和限制
 
-The gate covers commands executed by Codex. It cannot stop a person or another program from running `whale` directly, and it cannot intercept the final **Apply** click in the Datawhale web editor. A shell script can also call `whale` internally after the gate has checked the outer command. A hard browser-level gate requires a browser extension or a server-side approval mechanism.
+门禁只覆盖 Codex 发出的命令。它无法阻止人或其他程序直接运行 `whale`，也无法拦截 Datawhale 网页里的最终“应用”按钮。一条脚本命令如果本身获准，脚本内部再调用 `whale`，门禁也不会追踪。
 
-The gate can verify which course content and writing-skill version an approval was based on. It cannot mechanically prove that the model applied every judgment in `write-chinese-tutorials`. The user still needs to inspect the diff and validation evidence.
+门禁可以证明批准对应哪一版课程内容和哪一版写作规范。它无法用程序证明模型真的执行了 `write-chinese-tutorials` 中的每项判断。用户仍需查看实际差异和验证证据。
 
-## Development
+## 开发
 
-Run the tests with the Python standard library:
+测试只依赖 Python 标准库：
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-Project layout:
+项目结构：
 
 ```text
-.codex-plugin/plugin.json          Codex plugin manifest
-.agents/plugins/marketplace.json   Repository marketplace for one-command installs
-plugin.json                        Portable plugin identity
-hooks/hooks.json                   Codex lifecycle hook registration
-hooks/review_gate.py               Review gate implementation
-skills/datawhale-review-gate/      Submission workflow instructions
-tests/                              Regression and manifest tests
-GUARANTEE.md                       Behavior promise and threat boundary
-INSTALL.md                         Install, verify, upgrade, and remove
-CONTRIBUTING.md                    Contribution requirements
-SECURITY.md                        Vulnerability reporting
+.codex-plugin/plugin.json          Codex 插件清单
+.agents/plugins/marketplace.json   仓库级插件市场，用于直接安装
+plugin.json                        通用插件身份信息
+hooks/hooks.json                   Codex 生命周期 hook 注册
+hooks/review_gate.py               审查门禁实现
+skills/datawhale-review-gate/      提交流程说明
+tests/                             回归测试和清单检查
+GUARANTEE.md                       行为承诺和威胁边界
+INSTALL.md                         安装、验证、更新和卸载
+CONTRIBUTING.md                    贡献要求
+SECURITY.md                        安全问题报告方式
 ```
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing hook behavior. Writing criteria belong in `write-chinese-tutorials`, not in a second checklist in this project.
+修改 hook 行为前，请先读 [CONTRIBUTING.md](CONTRIBUTING.md)。写作标准属于 `write-chinese-tutorials`，不要在本项目中再维护一份简化清单。
 
-## License
+## 许可证
 
-MIT. See [LICENSE](LICENSE).
+MIT。见 [LICENSE](LICENSE)。

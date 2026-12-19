@@ -1,19 +1,19 @@
-# Security Policy
+# 安全策略
 
-## Supported versions
+## 支持的版本
 
-The latest minor release receives security fixes. The current supported release is `1.1.x`.
+最新次版本会持续获得安全修复。当前支持 `1.1.x`。
 
-## Reporting a vulnerability
+## 报告安全问题
 
-Report a bypass, approval-replay issue, secret leak, or command-parser weakness privately through the repository hosting service's security advisory feature. Do not open a public issue before a fix is available.
+发现绕过、批准重放、凭据泄露或命令解析漏洞时，请通过代码托管平台的安全公告功能私下报告，不要在公开问题中披露。
 
-Include the Codex version, operating system, command that bypassed or weakened the gate, observed result, and a minimal reproduction. Do not include real whale tokens, `.whale/` files, course credentials, or private course content.
+报告请包含 Codex 版本、操作系统、能够绕过或削弱门禁的命令、实际结果和最小复现步骤。不要附带真实的 whale 令牌、`.whale/` 文件、课程凭据或私有课程正文。
 
-## Security boundary
+## 安全边界
 
-The plugin protects Datawhale submission commands invoked through Codex Bash tool calls. It does not control direct terminal use, the final Apply action in the Datawhale web editor, or actions inside an arbitrary script launched by a single approved command. Read `GUARANTEE.md` for the full boundary.
+本插件保护通过 Codex Bash 工具调用的 Datawhale 提交命令。它不能控制直接终端操作、Datawhale 网页里的最终“应用”，也不能追踪一条已批准脚本内部的行为。完整边界见 `GUARANTEE.md`。
 
-## Hook trust
+## hook 信任
 
-Codex does not run non-managed hooks until the user reviews and trusts their exact definition. Do not recommend bypassing that review process with `--dangerously-bypass-hook-trust` for normal use.
+Codex 在用户检查并信任精确的 hook 定义前，不会运行非托管 hook。正常使用时，不要建议通过 `--dangerously-bypass-hook-trust` 绕过审查。
