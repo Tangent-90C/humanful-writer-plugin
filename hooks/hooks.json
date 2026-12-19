@@ -1,0 +1,30 @@
+{
+  "description": "Datawhale 提交前的强制审查门禁。",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/hooks/review_gate.py\" pre-tool-use",
+            "timeout": 30,
+            "statusMessage": "检查 Datawhale 审查批准"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/hooks/review_gate.py\" user-prompt",
+            "timeout": 30,
+            "statusMessage": "核对 Datawhale 审查批准"
+          }
+        ]
+      }
+    ]
+  }
+}

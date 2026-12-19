@@ -1,0 +1,31 @@
+{
+  "name": "datawhale-review-gate",
+  "version": "1.1.0",
+  "description": "按当前 write-chinese-tutorials skill 强制审查后，才允许 Codex 提交或撤销 Datawhale 课程修改。",
+  "author": {
+    "name": "jianuo"
+  },
+  "license": "MIT",
+  "keywords": [
+    "datawhale",
+    "review",
+    "merge-gate"
+  ],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "Datawhale 审查门禁",
+    "shortDescription": "提交课程前强制审查并绑定内容摘要",
+    "longDescription": "提交 Datawhale 课程前，直接绑定当前 write-chinese-tutorials 及其附件版本。用户按课程内容摘要和规范版本明确批准后，才放行一次提交。",
+    "developerName": "jianuo",
+    "category": "Productivity",
+    "capabilities": [
+      "Instructions",
+      "Lifecycle hooks"
+    ],
+    "defaultPrompt": [
+      "审查本次 Datawhale 课程改动，然后申请我的批准。"
+    ],
+    "brandColor": "#B91C1C"
+  }
+}

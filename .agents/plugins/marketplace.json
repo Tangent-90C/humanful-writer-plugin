@@ -1,0 +1,20 @@
+{
+  "name": "datawhale-review-gate",
+  "interface": {
+    "displayName": "Datawhale Review Gate"
+  },
+  "plugins": [
+    {
+      "name": "datawhale-review-gate",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
