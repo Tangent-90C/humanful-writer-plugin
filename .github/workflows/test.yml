@@ -17,9 +17,28 @@ jobs:
       matrix:
         python-version: ["3.10", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      # actions/checkout currently initializes a SHA-1 repository. This GitHub
+      # repository uses SHA-256, so check out the event ref with matching object format.
+      - name: Checkout SHA-256 repository
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout --detach FETCH_HEAD
+
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Install verified Codex CLI
+        run: npm install --global @openai/codex@0.178.0
+
       - name: Run tests
+        env:
+          CI: "true"
         run: python -m unittest discover -s tests -p 'test_*.py' -v

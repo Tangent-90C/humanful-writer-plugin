@@ -187,6 +187,73 @@ class GateTest(unittest.TestCase):
         denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
         self.deny_reason(denied)
 
+    def test_changed_command_cannot_reuse_approval(self) -> None:
+        self.request_and_approve("whale editor push -m approved-message")
+        denied = self.run_gate(
+            "pre-tool-use",
+            self.payload("whale editor push -m changed-message"),
+        )
+        self.deny_reason(denied)
+
+    def test_concurrent_attempts_consume_approval_only_once(self) -> None:
+        self.request_and_approve()
+        payload = json.dumps(
+            self.payload("whale editor push -m ok"), ensure_ascii=False
+        )
+        processes = [
+            subprocess.Popen(
+                [sys.executable, str(GATE), "pre-tool-use"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=self.env,
+            )
+            for _ in range(2)
+        ]
+        outputs = []
+        for process in processes:
+            stdout, stderr = process.communicate(payload, timeout=10)
+            self.assertEqual(process.returncode, 0, stderr)
+            outputs.append(stdout.strip())
+        allowed = [output for output in outputs if not output]
+        denied = [output for output in outputs if output]
+        self.assertEqual(len(allowed), 1, outputs)
+        self.assertEqual(len(denied), 1, outputs)
+        self.assertEqual(
+            json.loads(denied[0])["hookSpecificOutput"]["permissionDecision"],
+            "deny",
+        )
+
+    def test_whale_metadata_does_not_change_course_digest(self) -> None:
+        denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
+        short = PHRASE.search(self.deny_reason(denied)).group(1)
+        (self.course / ".whale" / "metadata.json").write_text("{}", encoding="utf-8")
+        approved = self.run_gate(
+            "user-prompt",
+            {"session_id": "session-a", "cwd": str(self.course), "prompt": f"批准发布 {short}"},
+        )
+        self.assertIn("hookSpecificOutput", approved)
+        self.assertIsNone(
+            self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
+        )
+
+    def test_dir_option_selects_the_course_being_approved(self) -> None:
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        payload = {
+            "session_id": "session-a",
+            "cwd": str(outside),
+            "tool_name": "Bash",
+            "tool_input": {
+                "command": f"whale editor push --dir {self.course} -m ok"
+            },
+        }
+        denied = self.run_gate("pre-tool-use", payload)
+        reason = self.deny_reason(denied)
+        self.assertIn("lesson.md", reason)
+        self.assertIn(str(self.course), reason)
+
     def test_compound_command_cannot_consume_approval(self) -> None:
         self.request_and_approve()
         compound = self.run_gate(
@@ -264,6 +331,8 @@ class GateTest(unittest.TestCase):
         audit = (self.state / "audit.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(secret, audit)
         self.assertIn('"decision": "approved"', audit)
+        records = [json.loads(line) for line in audit.splitlines()]
+        self.assertTrue(any(len(record.get("command_digest", "")) == 64 for record in records))
 
 
 if __name__ == "__main__":

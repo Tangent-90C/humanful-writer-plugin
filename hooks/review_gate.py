@@ -525,6 +525,10 @@ def format_diff(summary: dict[str, Any]) -> list[str]:
     return lines
 
 
+def command_digest(command: str) -> str:
+    return hashlib.sha256(command.strip().encode("utf-8")).hexdigest()
+
+
 def approval_file(root: Path, session: str) -> Path:
     return root / "approvals" / f"{session_key(session)}.json"
 
@@ -541,6 +545,7 @@ def consume_valid_approval(
     kind: str,
     rubric_path: Path,
     rubric_sha256: str,
+    command_sha256: str,
 ) -> bool:
     path = approval_file(root, session)
     data = read_json(path)
@@ -554,6 +559,7 @@ def consume_valid_approval(
         and data.get("kind") == kind
         and data.get("rubric_path") == str(rubric_path)
         and data.get("rubric_digest") == rubric_sha256
+        and data.get("command_digest") == command_sha256
         and int(data.get("expires_at", 0)) > now
     )
     with contextlib.suppress(FileNotFoundError):
@@ -606,11 +612,14 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
     short = digest[:12]
     rubric_path, rubric_sha256 = rubric_digest(rubric_skill_dir())
     rubric_short = rubric_sha256[:12]
+    command_sha256 = command_digest(command)
     kind = guarded["kind"]
     root = state_root()
 
     with state_lock(root):
-        if consume_valid_approval(root, session, course, digest, kind, rubric_path, rubric_sha256):
+        if consume_valid_approval(
+            root, session, course, digest, kind, rubric_path, rubric_sha256, command_sha256
+        ):
             append_audit(root, {
                 "event": "pre_tool_use",
                 "decision": "allowed_after_user_approval",
@@ -619,6 +628,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
                 "digest": digest,
                 "rubric_path": str(rubric_path),
                 "rubric_digest": rubric_sha256,
+                "command_digest": command_sha256,
             })
             return allow_silently()
 
@@ -632,6 +642,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
             "rubric_path": str(rubric_path),
             "rubric_digest": rubric_sha256,
             "rubric_short": rubric_short,
+            "command_digest": command_sha256,
             "kind": kind,
             "created_at": now,
             "expires_at": now + PENDING_TTL_SECONDS,
@@ -646,6 +657,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
             "digest": digest,
             "rubric_path": str(rubric_path),
             "rubric_digest": rubric_sha256,
+            "command_digest": command_sha256,
         })
         phrase = f"批准发布 {short}" if kind == "push" else f"批准撤销 {short}"
         action_name = "whale editor push" if kind == "push" else "whale editor changes undo"
@@ -663,6 +675,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
             "1. 代理必须先调用 `$datawhale-review-gate:write-chinese-tutorials`，或直接阅读路径下列出的插件内置 skill，再审查本次课程改动。不要改用用户目录中的同名 skill。",
             "2. 向用户展示真实 diff、实际运行过的验证命令和结果；未验证项必须明确写“未验证”，禁止伪造结果、截图或运行记录。",
             "3. 用户核对上面的内容摘要和审查依据版本。任何课程文件或插件内置 write-chinese-tutorials skill 改动都会使本次摘要和后续批准失效。",
+            "4. 批准还会绑定刚才被拦下的具体命令。批准后只能原样重试这条命令，修改参数或写成另一条命令都不会放行。",
             f"用户同意后，只回复这一行：{phrase}",
             "插件不会替用户输入批准，也不会把代理自己写的批准文字当成用户确认。",
         ]
@@ -705,6 +718,8 @@ def handle_user_prompt(payload: dict[str, Any]) -> Any:
             and pending.get("digest") == current_digest
             and pending.get("rubric_path") == str(rubric_path)
             and pending.get("rubric_digest") == rubric_sha256
+            and isinstance(pending.get("command_digest"), str)
+            and len(pending.get("command_digest")) == 64
             and int(pending.get("expires_at", 0)) > now
         )
         if not pending_valid:
@@ -731,6 +746,7 @@ def handle_user_prompt(payload: dict[str, Any]) -> Any:
             "rubric_path": str(rubric_path),
             "rubric_digest": rubric_sha256,
             "rubric_short": rubric_sha256[:12],
+            "command_digest": pending["command_digest"],
             "created_at": now,
             "expires_at": now + APPROVAL_TTL_SECONDS,
         }
@@ -744,13 +760,14 @@ def handle_user_prompt(payload: dict[str, Any]) -> Any:
             "digest": current_digest,
             "rubric_path": str(rubric_path),
             "rubric_digest": rubric_sha256,
+            "command_digest": pending["command_digest"],
         })
         return {
             "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
                 "additionalContext": (
                     f"用户已明确按插件内置的 write-chinese-tutorials {rubric_sha256[:12]} 批准课程内容摘要 {short} 对应的一次性 Datawhale {expected_kind} 操作。"
-                    "请立即只运行一次被拦截的单一命令；不要修改任何文件。批准使用一次后即失效。"
+                    "请立即原样重试一次刚才被拦截的那条命令；不要修改参数或文件。批准使用一次后即失效。"
                 ),
             }
         }
