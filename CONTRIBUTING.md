@@ -14,11 +14,12 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 ## 设计约束
 
-- 批准必须同时绑定课程内容和当前 `write-chinese-tutorials` skill。
+- 批准必须同时绑定课程内容和插件内置 `write-chinese-tutorials` 的当前版本。
 - 批准只能使用一次，并来自真实的用户消息。
 - 缺少必要文件、文件锁或状态时，必须拒绝提交。
 - 审计日志不得保存课程正文、用户消息正文、令牌或 whale 凭据。
-- 不要在本项目中增加第二份写作清单。写作标准属于 `write-chinese-tutorials`。
+- `skills/write-chinese-tutorials/` 是本插件自带的写作标准。不要在门禁代码或说明文档里再写一套简化规则。
+- 修改内置写作 skill 时，同步更新它引用的案例和 `CHANGELOG.md`。
 - 未经测试证明边界仍然安全，不得削弱复合命令或 shell 间接调用的检查。
 - 保持已说明的覆盖范围。浏览器点击和 Codex 之外执行的命令不属于此插件。
 

@@ -114,7 +114,23 @@ class GateTest(unittest.TestCase):
         reason = self.deny_reason(denied)
         self.assertIn("write-chinese-tutorials", reason)
         self.assertIn("SKILL.md", reason)
-        self.assertIn("本门禁不另设写作标准", reason)
+        self.assertIn("插件内置", reason)
+        self.assertIn("datawhale-review-gate:write-chinese-tutorials", reason)
+
+    def test_default_rubric_comes_from_the_plugin_snapshot(self) -> None:
+        original = self.env.pop("DATAWHALE_REVIEW_GATE_RUBRIC", None)
+        self.env.pop("PLUGIN_ROOT", None)
+        self.env.pop("CLAUDE_PLUGIN_ROOT", None)
+        self.env["CODEX_HOME"] = str(Path(self.temp.name) / "unrelated-codex-home")
+        try:
+            denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
+            reason = self.deny_reason(denied)
+            bundled = PLUGIN / "skills" / "write-chinese-tutorials" / "SKILL.md"
+            self.assertIn(str(bundled), reason)
+            self.assertNotIn("unrelated-codex-home", reason)
+        finally:
+            if original is not None:
+                self.env["DATAWHALE_REVIEW_GATE_RUBRIC"] = original
 
     def test_missing_write_chinese_tutorials_fails_closed(self) -> None:
         original = self.env["DATAWHALE_REVIEW_GATE_RUBRIC"]
@@ -122,7 +138,7 @@ class GateTest(unittest.TestCase):
         try:
             denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
             reason = self.deny_reason(denied)
-            self.assertIn("找不到审批依据", reason)
+            self.assertIn("找不到插件内置的审批依据", reason)
         finally:
             self.env["DATAWHALE_REVIEW_GATE_RUBRIC"] = original
 

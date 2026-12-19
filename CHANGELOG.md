@@ -2,15 +2,23 @@
 
 所有重要变化遵循[语义化版本规范](https://semver.org/lang/zh-CN/)。
 
+## [1.2.0] - 2026-12-19
+
+### 修改
+
+- 将完整的 `write-chinese-tutorials` skill、案例和 Codex 元数据放入插件仓库，插件不再依赖用户目录中的外部 skill。
+- 门禁改为读取和校验插件自带的 `skills/write-chinese-tutorials/`。
+- 删除与核心写作 skill 重复的包装 skill，插件只暴露一个审查类 skill。
+- 按内置写作 skill 重审 README 和安装说明，修正公开仓库的安装命令、首次阅读所需前提和审批流程顺序。
+- 插件清单补充当前 GitHub 仓库地址和版本。
+
 ## [1.1.0] - 2026-12-19
 
 ### 修改
 
-- 批准改为绑定当前的 `write-chinese-tutorials` skill，不再使用本插件自拟的审查清单。
-- 规范版本覆盖 `SKILL.md` 和 `references/` 下的生效文件，不包含本地备份和缓存。
+- 批准改为绑定 `write-chinese-tutorials` skill，不再使用本插件自拟的审查清单。
 - 修改写作 skill 后，待审请求和已经签发的批准都会失效。
 - 找不到写作 skill 文件时，拒绝提交。
-- 配套 skill 只说明提交流程，写作标准统一指向 `$write-chinese-tutorials`。
 - 增加仓库级插件清单、Codex 插件市场、安装和安全文档、持续集成以及项目结构测试。
 - 平台不支持文件锁时改为拒绝提交，避免 hook 在返回拒绝前报错退出。
 

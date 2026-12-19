@@ -1,60 +1,63 @@
 # Datawhale 审查门禁
 
-一个 Codex 插件。它在提交 Datawhale 课程改动前强制停下，要求用户先看清实际差异，再针对当前内容作一次性批准。
+Datawhale 审查门禁是一个自包含的 Codex 插件。它会在提交课程改动前停下，要求你查看实际差异，再针对当前内容作一次性批准。
 
-本仓库不另写一套写作标准。审批依据直接绑定当前的 `$write-chinese-tutorials` skill。课程内容或写作 skill 任一发生变化，原批准都会失效。
-
-## 它能做什么
-
-- 拦截 Codex 通过 Bash 执行的 `whale editor push` 和 `whale editor changes undo`。
-- 未获批准时，返回课程摘要、`write-chinese-tutorials` 路径和版本摘要，以及 `whale editor diff --json` 列出的改动。
-- 只接受用户在真实消息中输入的一次性批准口令。
-- 批准只能使用一次。每次放行后立即失效。
-- 课程文件或写作 skill 的生效文件变化后，批准立即失效。
-- 拒绝复合命令、变量、子 shell、shell 包装和间接调用。
-- 找不到课程、写作 skill、文件锁或状态文件时，选择拒绝，不放行。
-
-完整承诺和边界见 [GUARANTEE.md](GUARANTEE.md)。
+这个仓库叫 `humanful-writer-plugin`，安装后的插件 ID 是 `datawhale-review-gate`。插件自带完整的 `write-chinese-tutorials` skill，包括写作规则和案例。Codex 中会显示为 `$datawhale-review-gate:write-chinese-tutorials`。门禁直接读取这份内置副本，不要求你另外安装同名 skill。
 
 ## 运行要求
 
 - 支持插件和生命周期 hook 的 Codex。已在 Codex CLI 0.178.0 上验证。
-- `PATH` 中有 Python 3.10 或更高版本。
-- 支持 POSIX 文件锁。目前验证平台为 Linux，面向 Linux 和 macOS。
-- `PATH` 中有 `whale` 命令。
-- 已安装 `write-chinese-tutorials` skill。默认位置是 `~/.codex/skills/write-chinese-tutorials/`。
+- 终端能运行 `python3`，版本为 3.10 或更高。
+- 当前在 Linux 上验证。macOS 尚未实测。Windows 当前不支持。
+- 终端能运行 `whale`。
+- Codex 中的 `$datawhale-review-gate:write-chinese-tutorials` 由本插件提供，不需要单独安装。
 
 ## 安装
 
-在本地仓库执行：
+在终端运行：
 
 ```bash
-codex plugin marketplace add /home/jianuo/CODE/datawhale-review-gate
+codex plugin marketplace add Tangent-90C/humanful-writer-plugin
 codex plugin add datawhale-review-gate@datawhale-review-gate
 codex plugin list
 ```
 
-仓库发布到 GitHub 后，也可以用 Git 地址替代本地路径。
-
 打开新的 Codex 会话，执行 `/hooks`，检查并信任 `datawhale-review-gate@datawhale-review-gate` 的两条 hook。桌面版在“设置 > Hooks”中确认。只安装插件不会自动信任非托管 hook。
 
-验证、更新和卸载步骤见 [INSTALL.md](INSTALL.md)。
+从本地源码安装、验证、更新和卸载的步骤见 [INSTALL.md](INSTALL.md)。
 
-## 审批流程
+## 它检查什么
 
-1. Codex 运行 `whale editor diff --json`，并按 `$write-chinese-tutorials` 审查改动。
-2. Codex 向用户展示真实差异、验证证据、未验证项，以及门禁给出的内容摘要和规范版本摘要。
-3. Codex 尝试运行 `whale editor push -m ...`，门禁将其拦下。
-4. 用户回复门禁给出的完整口令，例如 `批准发布 12ab34cd56ef`。
-5. Codex 可以执行一次刚才被拦下的命令，随后批准立即失效。
+- Codex 通过 Bash 执行的 `whale editor push` 和 `whale editor changes undo` 会被拦下。
+- 每次提交必须有当前内容的批准。批准后内容发生改动，就必须重新审查。
+- 门禁只接受真实用户消息中的口令。代理自己写的、写错的或已经用过的口令都不能放行。
+- 复合命令、变量、子 shell、shell 包装和间接调用不能获得批准。
 
-hook 把课程摘要、规范摘要、决定和时间写入 `~/.local/state/datawhale-review-gate/audit.jsonl`。记录不包含课程正文、用户消息正文或 whale 凭据。
+被拦下时，门禁会返回课程内容摘要、插件内 `write-chinese-tutorials` 的路径和版本摘要，以及 `whale editor diff --json` 列出的改动。
 
-## 范围和限制
+找不到课程、内置写作 skill、文件锁或状态文件时，门禁会拒绝提交，不会跳过检查。
 
-门禁只覆盖 Codex 发出的命令。它无法阻止人或其他程序直接运行 `whale`，也无法拦截 Datawhale 网页里的最终“应用”按钮。一条脚本命令如果本身获准，脚本内部再调用 `whale`，门禁也不会追踪。
+完整承诺和边界见 [GUARANTEE.md](GUARANTEE.md)。
 
-门禁可以证明批准对应哪一版课程内容和哪一版写作规范。它无法用程序证明模型真的执行了 `write-chinese-tutorials` 中的每项判断。用户仍需查看实际差异和验证证据。
+## 一次提交流程
+
+1. Codex 尝试运行 `whale editor push -m ...`，门禁将首次提交拦下。
+2. Codex 查看实际 diff，并用 `$datawhale-review-gate:write-chinese-tutorials` 审查改动。
+3. Codex 向你展示真实差异、验证证据、未验证项，以及课程内容摘要、写作 skill 版本和批准口令。
+4. 你核对后，亲自回复完整口令，例如 `批准发布 12ab34cd56ef`。
+5. Codex 重试刚才的同一条命令。门禁放行一次，随后批准立即失效。
+
+代理写在回答里的口令不算批准。课程文件或插件内置写作 skill 发生变化后，待审请求和已签发的批准都会失效。
+
+门禁把课程摘要、写作 skill 摘要、决定和时间写入 `~/.local/state/datawhale-review-gate/audit.jsonl`。记录不包含课程正文、用户消息正文或 whale 凭据。
+
+## 插件管不到的地方
+
+门禁只覆盖 Codex 发出的命令。人或其他程序直接在终端运行 `whale`，它看不到。它也无法拦截 Datawhale 网页里的最终“应用”按钮。
+
+如果获准的是一条脚本命令，脚本内部再调用 `whale`，门禁看不到脚本内部的动作。
+
+门禁能证明批准对应哪一版课程内容和哪一版插件内置写作 skill。它无法用程序证明模型确实执行了 skill 中的每项判断，你仍需查看实际差异和验证证据。
 
 ## 开发
 
@@ -72,7 +75,7 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 plugin.json                        通用插件身份信息
 hooks/hooks.json                   Codex 生命周期 hook 注册
 hooks/review_gate.py               审查门禁实现
-skills/datawhale-review-gate/      提交流程说明
+skills/write-chinese-tutorials/    随插件发布的写作 skill、案例和 Codex 元数据
 tests/                             回归测试和清单检查
 GUARANTEE.md                       行为承诺和威胁边界
 INSTALL.md                         安装、验证、更新和卸载
@@ -80,7 +83,7 @@ CONTRIBUTING.md                    贡献要求
 SECURITY.md                        安全问题报告方式
 ```
 
-修改 hook 行为前，请先读 [CONTRIBUTING.md](CONTRIBUTING.md)。写作标准属于 `write-chinese-tutorials`，不要在本项目中再维护一份简化清单。
+修改 hook 行为前，请先读 [CONTRIBUTING.md](CONTRIBUTING.md)。修改写作标准时，直接更新 `skills/write-chinese-tutorials/`，同步更新相关案例和版本记录，不要在门禁文档里另写一套简化规则。
 
 ## 许可证
 

@@ -49,7 +49,10 @@ class ProjectLayoutTest(unittest.TestCase):
                     self.assertIn("$PLUGIN_ROOT", hook["command"])
                     self.assertIn("review_gate.py", hook["command"])
         self.assertTrue((ROOT / "hooks" / "review_gate.py").is_file())
-        self.assertTrue((ROOT / "skills" / "datawhale-review-gate" / "SKILL.md").is_file())
+        self.assertTrue((ROOT / "skills" / "write-chinese-tutorials" / "SKILL.md").is_file())
+        self.assertTrue((ROOT / "skills" / "write-chinese-tutorials" / "references" / "examples.md").is_file())
+        self.assertTrue((ROOT / "skills" / "write-chinese-tutorials" / "agents" / "openai.yaml").is_file())
+        self.assertEqual([path.name for path in (ROOT / "skills").iterdir()], ["write-chinese-tutorials"])
 
     def test_changelog_contains_current_version(self) -> None:
         version = load_json(".codex-plugin/plugin.json")["version"]

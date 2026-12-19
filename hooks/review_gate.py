@@ -404,15 +404,15 @@ def rubric_skill_dir() -> Path:
     override = os.environ.get(RUBRIC_ENV)
     if override:
         return Path(override).expanduser().resolve()
-    codex_home = os.environ.get("CODEX_HOME")
-    base = Path(codex_home).expanduser() if codex_home else Path.home() / ".codex"
+    plugin_root = os.environ.get("PLUGIN_ROOT") or os.environ.get("CLAUDE_PLUGIN_ROOT")
+    base = Path(plugin_root).expanduser() if plugin_root else Path(__file__).resolve().parents[1]
     return (base / SKILL_RELATIVE_PATH).resolve()
 
 
 def rubric_digest(skill_dir: Path) -> tuple[Path, str]:
     skill_file = skill_dir / "SKILL.md"
     if not skill_file.is_file():
-        raise GateError(f"找不到审批依据 {skill_file}，无法按 write-chinese-tutorials 审查")
+        raise GateError(f"找不到插件内置的审批依据 {skill_file}，无法按 write-chinese-tutorials 审查")
     active_files = [skill_file]
     references = skill_dir / "references"
     if references.is_dir():
@@ -657,11 +657,12 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
             *format_diff(summary),
             "审查依据：",
             f"- {rubric_path}（版本摘要 {rubric_short}，包含 SKILL.md 和 references 下的活动文件）",
-            "- 本门禁不另设写作标准。审批依据就是这份 write-chinese-tutorials skill 的当前版本。",
+            "- 本门禁直接使用插件内置的 write-chinese-tutorials skill，不依赖外部副本。",
+            "- 在 Codex 中调用名为 `$datawhale-review-gate:write-chinese-tutorials`。",
             "审查要求：",
-            "1. 代理必须先实际调用或阅读 `$write-chinese-tutorials`，再按该 skill 审查本次课程改动。",
+            "1. 代理必须先调用 `$datawhale-review-gate:write-chinese-tutorials`，或直接阅读路径下列出的插件内置 skill，再审查本次课程改动。不要改用用户目录中的同名 skill。",
             "2. 向用户展示真实 diff、实际运行过的验证命令和结果；未验证项必须明确写“未验证”，禁止伪造结果、截图或运行记录。",
-            "3. 用户核对上面的内容摘要和审查依据版本。任何课程文件或 write-chinese-tutorials skill 改动都会使本次摘要和后续批准失效。",
+            "3. 用户核对上面的内容摘要和审查依据版本。任何课程文件或插件内置 write-chinese-tutorials skill 改动都会使本次摘要和后续批准失效。",
             f"用户同意后，只回复这一行：{phrase}",
             "插件不会替用户输入批准，也不会把代理自己写的批准文字当成用户确认。",
         ]
@@ -748,7 +749,7 @@ def handle_user_prompt(payload: dict[str, Any]) -> Any:
             "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
                 "additionalContext": (
-                    f"用户已明确按 write-chinese-tutorials {rubric_sha256[:12]} 批准课程内容摘要 {short} 对应的一次性 Datawhale {expected_kind} 操作。"
+                    f"用户已明确按插件内置的 write-chinese-tutorials {rubric_sha256[:12]} 批准课程内容摘要 {short} 对应的一次性 Datawhale {expected_kind} 操作。"
                     "请立即只运行一次被拦截的单一命令；不要修改任何文件。批准使用一次后即失效。"
                 ),
             }

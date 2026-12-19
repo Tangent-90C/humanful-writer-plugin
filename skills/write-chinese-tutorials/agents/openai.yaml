@@ -1,0 +1,4 @@
+interface:
+  display_name: "中文技术教程写作与审查"
+  short_description: "从初学者视角找出阅读障碍，用前后对照改进讲解、实验和习题"
+  default_prompt: "请用本插件内置的 write-chinese-tutorials skill 审查这篇教程，指出读者在哪一步跟不上，解释原因并给出改写前后的对照。"

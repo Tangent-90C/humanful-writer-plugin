@@ -3,14 +3,24 @@
 ## 运行要求
 
 - 支持插件和生命周期 hook 的 Codex。本项目在 Codex CLI 0.178.0 上完成验证。
-- Python 3.10 或更高版本。hook 命令会调用 `python3`。
-- Linux 或 macOS，并提供 `fcntl` 文件锁。不支持的平台会拒绝提交。
+- 终端能运行 `python3`，版本为 3.10 或更高。
+- 当前在 Linux 上验证。macOS 尚未实测。Windows 缺少所需文件锁，会拒绝提交。
 - `PATH` 中有 `whale`。
-- Codex 中已安装 `write-chinese-tutorials`。默认查找路径是 `~/.codex/skills/write-chinese-tutorials/`。
+- 不需要单独安装 `write-chinese-tutorials`。插件已经自带这个 skill 和 `references/` 案例。
 
-## 从本地仓库安装
+## 从 GitHub 安装
 
-请把仓库放在固定位置，因为本地插件市场会引用该路径。
+```bash
+codex plugin marketplace add Tangent-90C/humanful-writer-plugin
+codex plugin add datawhale-review-gate@datawhale-review-gate
+codex plugin list
+```
+
+插件列表应显示 `datawhale-review-gate@datawhale-review-gate`，当前版本为 `1.2.0`，状态为 `enabled: true`。
+
+## 从本地源码安装
+
+调试插件源码时，直接引用本地仓库。
 
 ```bash
 codex plugin marketplace add /absolute/path/to/datawhale-review-gate
@@ -18,7 +28,7 @@ codex plugin add datawhale-review-gate@datawhale-review-gate
 codex plugin list
 ```
 
-插件列表应显示 `datawhale-review-gate@datawhale-review-gate`，版本为 `1.1.0`，状态为 `enabled: true`。
+本地插件市场会引用这个目录，请把它放在固定位置。
 
 ## 信任 hook
 
@@ -31,7 +41,7 @@ codex plugin list
 
 Codex 桌面版在“设置 > Hooks”中操作。
 
-完成信任后，确认 Codex 能发现本插件的 skill，并确认 `$write-chinese-tutorials` 已经安装。找不到 `write-chinese-tutorials` 时，门禁会拒绝提交，不会跳过审查。
+完成信任后，确认 Codex 能发现 `$datawhale-review-gate:write-chinese-tutorials`。它由插件提供，默认不需要检查 `~/.codex/skills/` 下的同名目录。门禁实际使用的是安装目录内的 `skills/write-chinese-tutorials/`。
 
 ## 验证安装
 
@@ -41,18 +51,21 @@ Codex 桌面版在“设置 > Hooks”中操作。
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-测试只使用临时课程目录和临时状态目录，不会向 Datawhale 提交内容。
+测试使用临时课程目录和临时状态目录，不会向 Datawhale 提交内容。
 
 ## 更新
 
-先更新本地仓库。Codex 的安装目录是副本，所以修改源码后需要重新安装插件。
+从 GitHub 安装时，先刷新插件市场，再重新安装插件。
 
 ```bash
+codex plugin marketplace upgrade datawhale-review-gate
 codex plugin remove datawhale-review-gate@datawhale-review-gate
 codex plugin add datawhale-review-gate@datawhale-review-gate
 ```
 
-hook 定义或脚本变化后，Codex 会重新要求信任。请再次打开 `/hooks` 审查更新后的定义。
+从本地源码安装时，先更新源码，再执行同样的重新安装命令，不需要刷新市场。
+
+hook 定义、脚本或内置写作 skill 变化后，Codex 会重新要求信任。请再次打开 `/hooks` 审查更新后的定义。
 
 ## 卸载
 
