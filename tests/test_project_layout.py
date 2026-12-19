@@ -40,8 +40,7 @@ class ProjectLayoutTest(unittest.TestCase):
         self.assertTrue((ROOT / codex["hooks"]).is_file())
         hooks = load_json(codex["hooks"].lstrip("./"))
         events = hooks["hooks"]
-        self.assertIn("PreToolUse", events)
-        self.assertIn("UserPromptSubmit", events)
+        self.assertEqual(set(events), {"PreToolUse"})
         for entries in events.values():
             for entry in entries:
                 for hook in entry["hooks"]:
@@ -111,12 +110,29 @@ class ProjectLayoutTest(unittest.TestCase):
         ):
             self.assertTrue((ROOT / relative).is_file(), relative)
 
-    def test_documented_approval_phrase_matches_implementation(self) -> None:
+    def test_checklist_workflow_is_documented_without_chat_approval(self) -> None:
         implementation = (ROOT / "hooks" / "review_gate.py").read_text(encoding="utf-8")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("批准发布", implementation)
-        self.assertIn("批准发布", readme)
-        self.assertIn("write-chinese-tutorials", readme)
+        self.assertIn("submit-review", implementation)
+        self.assertIn("not_applicable", implementation)
+        self.assertIn("submit-review", readme)
+        self.assertIn("Datawhale 编辑器", readme)
+        self.assertNotIn("批准发布", implementation)
+        self.assertNotIn("批准发布", readme)
+
+    def test_bundled_skill_has_complete_checked_items(self) -> None:
+        skill = (ROOT / "skills" / "write-chinese-tutorials" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        matches = re.findall(
+            r"^- \[ \] \*\*(C\d{2})[　 ]+([^*]+)\*\*[　 ]+(.+)$",
+            skill,
+            flags=re.MULTILINE,
+        )
+        self.assertEqual([item[0] for item in matches], [f"C{i:02d}" for i in range(1, 18)])
+        for item_id, title, requirement in matches:
+            self.assertTrue(title.strip(), item_id)
+            self.assertTrue(requirement.strip(), item_id)
 
 
 if __name__ == "__main__":

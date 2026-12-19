@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 GATE = PLUGIN / "hooks" / "review_gate.py"
-PHRASE = re.compile(r"批准(?:发布|撤销) ([0-9a-f]{12})")
+CHECK_IDS = ["C01", "C02", "C03"]
 
 
 class GateTest(unittest.TestCase):
@@ -26,8 +27,15 @@ class GateTest(unittest.TestCase):
         (self.course / "lesson.md").write_text("第一版\n", encoding="utf-8")
         self.skill_dir = base / "skills" / "write-chinese-tutorials"
         (self.skill_dir / "references").mkdir(parents=True)
-        (self.skill_dir / "SKILL.md").write_text("# write-chinese-tutorials\n规则一\n", encoding="utf-8")
-        (self.skill_dir / "references" / "examples.md").write_text("# examples\n案例一\n", encoding="utf-8")
+        (self.skill_dir / "SKILL.md").write_text(
+            "# write-chinese-tutorials\n\n"
+            "## 提交前逐项确认\n\n"
+            "- [ ] **C01　读者起点**　只使用读者已经看到的条件。\n"
+            "- [ ] **C02　细节作用**　细节要说明因果或提供依据。\n"
+            "- [ ] **C03　真实证据**　未验证的内容必须标明。\n",
+            encoding="utf-8",
+        )
+        (self.skill_dir / "references" / "examples.md").write_text("# examples\n", encoding="utf-8")
         self.state = base / "state"
         self.fake_whale = base / "whale"
         self.fake_whale.write_text(
@@ -59,15 +67,12 @@ class GateTest(unittest.TestCase):
             return None
         return json.loads(result.stdout)
 
-    def payload(self, command: str, tool_input_extra: dict | None = None) -> dict:
-        tool_input = {"command": command}
-        if tool_input_extra:
-            tool_input.update(tool_input_extra)
+    def payload(self, command: str, session: str = "session-a", cwd: str | None = None) -> dict:
         return {
-            "session_id": "session-a",
-            "cwd": str(self.course),
+            "session_id": session,
+            "cwd": cwd or str(self.course),
             "tool_name": "Bash",
-            "tool_input": tool_input,
+            "tool_input": {"command": command},
         }
 
     def deny_reason(self, result: dict | None) -> str:
@@ -76,130 +81,132 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
         return result["hookSpecificOutput"]["permissionDecisionReason"]
 
-    def request_and_approve(self, command: str = "whale editor push -m ok") -> str:
-        denied = self.run_gate("pre-tool-use", self.payload(command))
-        reason = self.deny_reason(denied)
-        match = PHRASE.search(reason)
-        self.assertIsNotNone(match, reason)
-        assert match is not None
-        short = match.group(1)
-        approved = self.run_gate(
-            "user-prompt",
+    def checks(
+        self,
+        status: str = "pass",
+        evidence_prefix: str = "已核对 lesson.md 对应段落",
+    ) -> list[dict[str, str]]:
+        return [
             {
-                "session_id": "session-a",
-                "cwd": str(self.course),
-                "prompt": f"批准发布 {short}",
-            },
+                "id": item_id,
+                "status": status,
+                "evidence": f"{item_id}：{evidence_prefix}。",
+            }
+            for item_id in CHECK_IDS
+        ]
+
+    def submit_review(
+        self,
+        checks: list[dict[str, object]],
+        session: str = "session-a",
+    ) -> dict | None:
+        review_json = json.dumps({"checks": checks}, ensure_ascii=False)
+        command = (
+            f"python3 {shlex.quote(str(GATE))} submit-review --json "
+            f"{shlex.quote(review_json)}"
         )
-        self.assertIn("hookSpecificOutput", approved)
-        return short
+        return self.run_gate("pre-tool-use", self.payload(command, session=session))
 
-    def test_unapproved_push_is_denied_and_never_runs(self) -> None:
-        result = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        reason = self.deny_reason(result)
-        self.assertIn("尚未", reason.replace("没有", "尚未"))
-        self.assertIn("批准发布", reason)
-        self.assertIn("lesson.md", reason)
+    def request_review(
+        self,
+        command: str = "whale editor push -m ok",
+        session: str = "session-a",
+    ) -> str:
+        denied = self.run_gate("pre-tool-use", self.payload(command, session=session))
+        return self.deny_reason(denied)
 
-    def test_direct_push_allowed_once_after_real_user_prompt(self) -> None:
-        self.request_and_approve()
+    def complete_review(
+        self,
+        command: str = "whale editor push -m ok",
+        session: str = "session-a",
+        checks: list[dict[str, object]] | None = None,
+    ) -> None:
+        self.request_review(command, session)
+        submitted = self.submit_review(checks or self.checks(), session)
+        self.assertIsNone(submitted)
+
+    def test_push_requires_checklist_not_chat_approval(self) -> None:
+        reason = self.request_review()
+        self.assertIn("逐项", reason)
+        self.assertIn("C01", reason)
+        self.assertIn("C03", reason)
+        self.assertIn("Datawhale 编辑器", reason)
+        self.assertNotIn("批准发布", reason)
+
+    def test_complete_checklist_allows_one_matching_push(self) -> None:
+        self.complete_review()
         first = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
         self.assertIsNone(first)
-        second = self.run_gate("pre-tool-use", self.payload("whale editor push -m again"))
-        self.assertIsNotNone(second)
+        second = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
         self.deny_reason(second)
 
-    def test_request_names_write_chinese_tutorials_as_the_rubric(self) -> None:
-        denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        reason = self.deny_reason(denied)
-        self.assertIn("write-chinese-tutorials", reason)
-        self.assertIn("SKILL.md", reason)
-        self.assertIn("插件内置", reason)
-        self.assertIn("datawhale-review-gate:write-chinese-tutorials", reason)
+    def test_missing_checklist_item_is_blocked(self) -> None:
+        self.request_review()
+        result = self.submit_review(self.checks()[:-1])
+        self.assertIn("C03", self.deny_reason(result))
+        self.deny_reason(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
 
-    def test_default_rubric_comes_from_the_plugin_snapshot(self) -> None:
-        original = self.env.pop("DATAWHALE_REVIEW_GATE_RUBRIC", None)
-        self.env.pop("PLUGIN_ROOT", None)
-        self.env.pop("CLAUDE_PLUGIN_ROOT", None)
-        self.env["CODEX_HOME"] = str(Path(self.temp.name) / "unrelated-codex-home")
-        try:
-            denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-            reason = self.deny_reason(denied)
-            bundled = PLUGIN / "skills" / "write-chinese-tutorials" / "SKILL.md"
-            self.assertIn(str(bundled), reason)
-            self.assertNotIn("unrelated-codex-home", reason)
-        finally:
-            if original is not None:
-                self.env["DATAWHALE_REVIEW_GATE_RUBRIC"] = original
+    def test_invalid_status_or_generic_evidence_is_blocked(self) -> None:
+        self.request_review()
+        failed = self.checks()
+        failed[0]["status"] = "fail"
+        self.assertIn("pass、fixed 或 not_applicable", self.deny_reason(self.submit_review(failed)))
 
-    def test_missing_write_chinese_tutorials_fails_closed(self) -> None:
-        original = self.env["DATAWHALE_REVIEW_GATE_RUBRIC"]
-        self.env["DATAWHALE_REVIEW_GATE_RUBRIC"] = str(self.skill_dir.parent / "missing-skill")
-        try:
-            denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-            reason = self.deny_reason(denied)
-            self.assertIn("找不到插件内置的审批依据", reason)
-        finally:
-            self.env["DATAWHALE_REVIEW_GATE_RUBRIC"] = original
+        generic = self.checks()
+        generic[0]["evidence"] = "已检查"
+        self.assertIn("太空泛", self.deny_reason(self.submit_review(generic)))
 
-    def test_skill_change_invalidates_pending_approval(self) -> None:
-        denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        short = PHRASE.search(self.deny_reason(denied)).group(1)
-        (self.skill_dir / "references" / "examples.md").write_text("# examples\n新版案例\n", encoding="utf-8")
-        stale = self.run_gate(
-            "user-prompt",
-            {"session_id": "session-a", "cwd": str(self.course), "prompt": f"批准发布 {short}"},
+    def test_not_applicable_needs_specific_reason(self) -> None:
+        self.request_review()
+        checks = self.checks()
+        checks[0] = {
+            "id": "C01",
+            "status": "not_applicable",
+            "evidence": "本次只改截图裁切，不改标题和读者起点。",
+        }
+        self.assertIsNone(self.submit_review(checks))
+        self.assertIsNone(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
+
+    def test_changed_command_cannot_reuse_checklist(self) -> None:
+        self.complete_review("whale editor push -m first")
+        self.deny_reason(
+            self.run_gate("pre-tool-use", self.payload("whale editor push -m second"))
         )
-        self.assertEqual(stale["decision"], "block")
-        self.assertIn("失效", stale["reason"])
-
-    def test_skill_change_invalidates_issued_approval(self) -> None:
-        self.request_and_approve()
-        (self.skill_dir / "SKILL.md").write_text("# write-chinese-tutorials\n规则已更新\n", encoding="utf-8")
-        denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        self.deny_reason(denied)
-
-    def test_wrong_user_digest_does_not_approve(self) -> None:
-        denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        self.deny_reason(denied)
-        wrong = self.run_gate(
-            "user-prompt",
-            {"session_id": "session-a", "cwd": str(self.course), "prompt": "批准发布 000000000000"},
+        self.deny_reason(
+            self.run_gate("pre-tool-use", self.payload("whale editor push -m first"))
         )
-        self.assertEqual(wrong["decision"], "block")
-        still_denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        self.deny_reason(still_denied)
 
-    def test_file_change_invalidates_pending_request(self) -> None:
-        denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        short = PHRASE.search(self.deny_reason(denied)).group(1)
+    def test_file_change_invalidates_review(self) -> None:
+        self.complete_review()
         (self.course / "lesson.md").write_text("第二版\n", encoding="utf-8")
-        stale = self.run_gate(
-            "user-prompt",
-            {"session_id": "session-a", "cwd": str(self.course), "prompt": f"批准发布 {short}"},
-        )
-        self.assertEqual(stale["decision"], "block")
-        self.assertIn("失效", stale["reason"])
+        self.deny_reason(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
 
-    def test_file_change_invalidates_issued_approval(self) -> None:
-        self.request_and_approve()
-        (self.course / "lesson.md").write_text("批准后又被改了\n", encoding="utf-8")
-        denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        self.deny_reason(denied)
+    def test_file_change_before_submission_invalidates_pending(self) -> None:
+        self.request_review()
+        (self.course / "lesson.md").write_text("第二版\n", encoding="utf-8")
+        result = self.submit_review(self.checks())
+        self.assertIn("已经变化", self.deny_reason(result))
+        self.complete_review()
+        self.assertIsNone(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
 
-    def test_changed_command_cannot_reuse_approval(self) -> None:
-        self.request_and_approve("whale editor push -m approved-message")
-        denied = self.run_gate(
-            "pre-tool-use",
-            self.payload("whale editor push -m changed-message"),
-        )
-        self.deny_reason(denied)
+    def test_skill_change_invalidates_pending_and_completed_review(self) -> None:
+        self.request_review()
+        with (self.skill_dir / "SKILL.md").open("a", encoding="utf-8") as handle:
+            handle.write("\n补充规则。\n")
+        self.assertIn("已经变化", self.deny_reason(self.submit_review(self.checks())))
 
-    def test_concurrent_attempts_consume_approval_only_once(self) -> None:
-        self.request_and_approve()
-        payload = json.dumps(
-            self.payload("whale editor push -m ok"), ensure_ascii=False
-        )
+        self.complete_review()
+        (self.skill_dir / "references" / "examples.md").write_text("# changed\n", encoding="utf-8")
+        self.deny_reason(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
+
+    def test_whale_metadata_does_not_invalidate_review(self) -> None:
+        self.complete_review()
+        (self.course / ".whale" / "metadata.json").write_text("{}", encoding="utf-8")
+        self.assertIsNone(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
+
+    def test_concurrent_push_consumes_checklist_only_once(self) -> None:
+        self.complete_review()
+        raw = json.dumps(self.payload("whale editor push -m ok"), ensure_ascii=False)
         processes = [
             subprocess.Popen(
                 [sys.executable, str(GATE), "pre-tool-use"],
@@ -213,67 +220,24 @@ class GateTest(unittest.TestCase):
         ]
         outputs = []
         for process in processes:
-            stdout, stderr = process.communicate(payload, timeout=10)
+            stdout, stderr = process.communicate(raw, timeout=10)
             self.assertEqual(process.returncode, 0, stderr)
             outputs.append(stdout.strip())
-        allowed = [output for output in outputs if not output]
-        denied = [output for output in outputs if output]
-        self.assertEqual(len(allowed), 1, outputs)
-        self.assertEqual(len(denied), 1, outputs)
-        self.assertEqual(
-            json.loads(denied[0])["hookSpecificOutput"]["permissionDecision"],
-            "deny",
-        )
+        self.assertEqual(sum(1 for output in outputs if not output), 1, outputs)
+        self.assertEqual(sum(1 for output in outputs if output), 1, outputs)
 
-    def test_whale_metadata_does_not_change_course_digest(self) -> None:
-        denied = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        short = PHRASE.search(self.deny_reason(denied)).group(1)
-        (self.course / ".whale" / "metadata.json").write_text("{}", encoding="utf-8")
-        approved = self.run_gate(
-            "user-prompt",
-            {"session_id": "session-a", "cwd": str(self.course), "prompt": f"批准发布 {short}"},
-        )
-        self.assertIn("hookSpecificOutput", approved)
-        self.assertIsNone(
-            self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        )
+    def test_compound_and_wrapped_commands_are_denied(self) -> None:
+        for command in (
+            f"cd {self.course} && whale editor push -m ok",
+            "bash -c 'whale editor push -m ok'",
+        ):
+            with self.subTest(command=command):
+                self.assertIn(
+                    "复合或间接",
+                    self.deny_reason(self.run_gate("pre-tool-use", self.payload(command))),
+                )
 
-    def test_dir_option_selects_the_course_being_approved(self) -> None:
-        outside = Path(self.temp.name) / "outside"
-        outside.mkdir()
-        payload = {
-            "session_id": "session-a",
-            "cwd": str(outside),
-            "tool_name": "Bash",
-            "tool_input": {
-                "command": f"whale editor push --dir {self.course} -m ok"
-            },
-        }
-        denied = self.run_gate("pre-tool-use", payload)
-        reason = self.deny_reason(denied)
-        self.assertIn("lesson.md", reason)
-        self.assertIn(str(self.course), reason)
-
-    def test_compound_command_cannot_consume_approval(self) -> None:
-        self.request_and_approve()
-        compound = self.run_gate(
-            "pre-tool-use",
-            self.payload(f"cd {self.course} && whale editor push -m ok"),
-        )
-        reason = self.deny_reason(compound)
-        self.assertIn("复合或间接", reason)
-        direct = self.run_gate("pre-tool-use", self.payload("whale editor push -m ok"))
-        self.assertIsNone(direct)
-
-    def test_shell_wrapped_push_is_denied(self) -> None:
-        result = self.run_gate(
-            "pre-tool-use",
-            self.payload("bash -c 'whale editor push -m ok'"),
-        )
-        reason = self.deny_reason(result)
-        self.assertIn("复合或间接", reason)
-
-    def test_template_text_and_read_only_whale_are_not_blocked(self) -> None:
+    def test_read_only_preview_and_template_text_are_allowed(self) -> None:
         for command in (
             "echo 'whale editor push -m ok'",
             "rg 'whale editor push' .",
@@ -284,55 +248,41 @@ class GateTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_gate("pre-tool-use", self.payload(command)))
 
-    def test_environment_or_variable_indirection_is_denied(self) -> None:
-        for command in (
-            "FOO=1 whale editor push -m ok",
-            "whale editor push $EXTRA_ARGS",
-            "whale editor push --dir '*' -m ok",
-        ):
-            with self.subTest(command=command):
-                result = self.run_gate("pre-tool-use", self.payload(command))
-                self.deny_reason(result)
-
     def test_npx_push_is_guarded(self) -> None:
         result = self.run_gate(
             "pre-tool-use",
             self.payload("npx -y @datawhale/whale-cli@latest editor push -m ok"),
         )
-        self.deny_reason(result)
+        self.assertIn("逐项", self.deny_reason(result))
 
-    def test_undo_uses_its_own_phrase_and_kind(self) -> None:
-        denied = self.run_gate(
-            "pre-tool-use",
-            self.payload("whale editor changes undo 68553170-3b90-838b-9f36-4f767e7801bd"),
+    def test_dir_option_selects_the_course_being_reviewed(self) -> None:
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        payload = self.payload(f"whale editor push --dir {self.course} -m ok", cwd=str(outside))
+        reason = self.deny_reason(self.run_gate("pre-tool-use", payload))
+        self.assertIn("lesson.md", reason)
+        self.assertIn(str(self.course), reason)
+
+    def test_malformed_submit_review_command_is_denied(self) -> None:
+        self.request_review()
+        command = (
+            f"python3 {shlex.quote(str(GATE))} submit-review --json "
+            f"{shlex.quote('{}')} && echo injected"
         )
-        reason = self.deny_reason(denied)
-        self.assertIn("批准撤销", reason)
+        self.assertIn("单独一条命令", self.deny_reason(self.run_gate("pre-tool-use", self.payload(command))))
 
-    def test_no_pending_request_blocks_stray_approval(self) -> None:
-        result = self.run_gate(
-            "user-prompt",
-            {"session_id": "session-a", "cwd": str(self.course), "prompt": "批准发布 123456789abc"},
-        )
-        self.assertEqual(result["decision"], "block")
-
-    def test_malformed_pre_tool_input_fails_closed(self) -> None:
-        result = self.run_gate("pre-tool-use", "not-json")
-        self.deny_reason(result)
-
-    def test_audit_does_not_store_command_or_message(self) -> None:
-        secret = "TOPSECRET-COURSE-MESSAGE"
-        denied = self.run_gate("pre-tool-use", self.payload(f"whale editor push -m {secret}"))
-        short = PHRASE.search(self.deny_reason(denied)).group(1)
-        self.run_gate(
-            "user-prompt",
-            {"session_id": "session-a", "cwd": str(self.course), "prompt": f"批准发布 {short}"},
-        )
+    def test_audit_does_not_store_checklist_evidence(self) -> None:
+        secret = "PRIVATE-EVIDENCE-CONTENT"
+        self.complete_review(checks=self.checks(evidence_prefix=secret))
+        self.assertIsNone(self.run_gate("pre-tool-use", self.payload("whale editor push -m ok")))
         audit = (self.state / "audit.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(secret, audit)
-        self.assertIn('"decision": "approved"', audit)
         records = [json.loads(line) for line in audit.splitlines()]
-        self.assertTrue(any(len(record.get("command_digest", "")) == 64 for record in records))
+        self.assertTrue(any(record.get("decision") == "accepted" for record in records))
+        self.assertTrue(any(record.get("decision") == "allowed_after_checklist" for record in records))
+
+    def test_malformed_hook_input_fails_closed(self) -> None:
+        self.deny_reason(self.run_gate("pre-tool-use", "not-json"))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 {
   "name": "datawhale-review-gate",
-  "version": "1.2.1",
-  "description": "内置 write-chinese-tutorials skill，按课程内容和内置写作规范强制审查后，才允许 Codex 提交或撤销 Datawhale 课程修改。",
+  "version": "1.3.0",
+  "description": "内置 write-chinese-tutorials，提交前强制逐项自检，完成清单才允许 Codex 提交或撤销 Datawhale 课程修改。",
   "author": {
     "name": "jianuo"
   },
@@ -15,8 +15,8 @@
   "hooks": "./hooks/hooks.json",
   "interface": {
     "displayName": "Datawhale 审查门禁",
-    "shortDescription": "提交课程前强制审查并绑定内容摘要",
-    "longDescription": "插件自带完整的 write-chinese-tutorials skill 和案例。提交 Datawhale 课程前，门禁绑定当前课程内容和插件内置写作规范版本，只有用户明确批准后才放行一次提交。",
+    "shortDescription": "提交课程前逐项自检并核对每个问题",
+    "longDescription": "插件自带 write-chinese-tutorials 和逐项清单。Codex 提交 Datawhale 前必须先逐项确认每个问题并提交依据。人工核对只在 Datawhale 编辑器里进行，不要求在聊天里批准。",
     "developerName": "jianuo",
     "category": "Productivity",
     "capabilities": [
@@ -24,7 +24,7 @@
       "Lifecycle hooks"
     ],
     "defaultPrompt": [
-      "审查本次 Datawhale 课程改动，然后申请我的批准。"
+      "逐项完成 write-chinese-tutorials 清单，再提交本次 Datawhale 课程改动。"
     ],
     "brandColor": "#B91C1C",
     "websiteURL": "https://github.com/Tangent-90C/humanful-writer-plugin"

@@ -21,8 +21,7 @@ try:
 except ImportError:  # Windows fails closed instead of skipping the hook.
     fcntl = None
 
-PENDING_TTL_SECONDS = 30 * 60
-APPROVAL_TTL_SECONDS = 30 * 60
+REVIEW_TTL_SECONDS = 30 * 60
 MAX_DIFF_ITEMS = 30
 SKIP_DIRS = {
     ".git",
@@ -42,9 +41,14 @@ VALUE_OPTIONS = {
     "-m", "--message", "--dir", "--course", "--env", "--server", "--before", "--section",
 }
 PACKAGE_RE = re.compile(r"^@datawhale/whale-cli(?:@.+)?$")
-APPROVAL_RE = re.compile(r"^\s*(批准发布|批准撤销)\s+([0-9a-f]{12})\s*[。.!！]?\s*$")
 RUBRIC_ENV = "DATAWHALE_REVIEW_GATE_RUBRIC"
 SKILL_RELATIVE_PATH = Path("skills") / "write-chinese-tutorials"
+CHECKLIST_ITEM_RE = re.compile(r"^- \[ \] \*\*(C\d{2})[　 ]+([^*]+)\*\*[　 ]+(.+)$", re.MULTILINE)
+VALID_REVIEW_STATUSES = {"pass", "fixed", "not_applicable"}
+GENERIC_EVIDENCE = {
+    "ok", "pass", "passed", "done", "yes", "checked", "n/a", "na", "none", "-",
+    "通过", "已检查", "已核对", "无", "无问题", "没有问题",
+}
 
 
 class GateError(Exception):
@@ -67,7 +71,7 @@ def session_key(session_id: str) -> str:
 @contextlib.contextmanager
 def state_lock(root: Path) -> Iterator[None]:
     if fcntl is None:
-        raise GateError("当前平台不支持 fcntl 文件锁，无法安全记录审查批准，拒绝提交")
+        raise GateError("当前平台不支持 fcntl 文件锁，无法安全记录逐项审查结果，拒绝提交")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(root, 0o700)
     lock_path = root / ".lock"
@@ -362,7 +366,7 @@ def target_course_root(payload: dict[str, Any], action: dict[str, Any]) -> Path:
     base = workdir_from_payload(payload)
     requested_dir = action.get("dir")
     if requested_dir and any(character in requested_dir for character in "*?[]"):
-        raise GateError("课程目录参数含有通配符，无法确认批准对应哪一门课程")
+        raise GateError("课程目录参数含有通配符，无法确认审查对应哪一门课程")
     start = base / requested_dir if requested_dir and not Path(requested_dir).is_absolute() else Path(requested_dir) if requested_dir else base
     if not start.is_absolute():
         start = base / start
@@ -529,45 +533,31 @@ def command_digest(command: str) -> str:
     return hashlib.sha256(command.strip().encode("utf-8")).hexdigest()
 
 
-def approval_file(root: Path, session: str) -> Path:
-    return root / "approvals" / f"{session_key(session)}.json"
+def checklist_items() -> list[dict[str, str]]:
+    skill_file = rubric_skill_dir() / "SKILL.md"
+    try:
+        text = skill_file.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise GateError(f"无法读取插件内置写作 skill {skill_file}：{exc}") from exc
+    items: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for match in CHECKLIST_ITEM_RE.finditer(text):
+        item_id, title, requirement = match.groups()
+        if item_id in seen:
+            raise GateError(f"插件内置写作 skill 的清单编号重复：{item_id}")
+        seen.add(item_id)
+        items.append({
+            "id": item_id,
+            "title": title.strip(),
+            "requirement": requirement.strip(),
+        })
+    if not items:
+        raise GateError(f"插件内置写作 skill {skill_file} 没有可执行的逐项确认清单")
+    return items
 
 
-def pending_file(root: Path, session: str) -> Path:
-    return root / "pending" / f"{session_key(session)}.json"
-
-
-def consume_valid_approval(
-    root: Path,
-    session: str,
-    course: Path,
-    digest: str,
-    kind: str,
-    rubric_path: Path,
-    rubric_sha256: str,
-    command_sha256: str,
-) -> bool:
-    path = approval_file(root, session)
-    data = read_json(path)
-    if data is None:
-        return False
-    now = int(time.time())
-    matches = (
-        data.get("session") == session_key(session)
-        and data.get("course_root") == str(course)
-        and data.get("digest") == digest
-        and data.get("kind") == kind
-        and data.get("rubric_path") == str(rubric_path)
-        and data.get("rubric_digest") == rubric_sha256
-        and data.get("command_digest") == command_sha256
-        and int(data.get("expires_at", 0)) > now
-    )
-    with contextlib.suppress(FileNotFoundError):
-        path.unlink()
-    if matches:
-        with contextlib.suppress(FileNotFoundError):
-            pending_file(root, session).unlink()
-    return matches
+def review_file(root: Path, session: str) -> Path:
+    return root / "reviews" / f"{session_key(session)}.json"
 
 
 def deny_pre_tool(reason: str) -> None:
@@ -580,15 +570,241 @@ def deny_pre_tool(reason: str) -> None:
     }, ensure_ascii=False))
 
 
-def allow_silently() -> None:
-    # Exiting without a blocking decision lets Codex execute the approved tool call.
+def allow_silently() -> Any:
+    # Exiting without a blocking decision lets Codex execute the checked tool call.
     return None
+
+
+def parse_review_submission(command: str, payload: dict[str, Any]) -> tuple[bool, Any]:
+    try:
+        tokens = shlex.split(command, posix=True)
+    except ValueError as exc:
+        if "review_gate.py" in command and "submit-review" in command:
+            raise GateError("submit-review 命令引号不完整，无法读取逐项结果") from exc
+        return False, None
+    if len(tokens) < 2 or Path(tokens[0]).name.lower() not in {"python", "python3"}:
+        return False, None
+    script = Path(tokens[1]).expanduser()
+    if not script.is_absolute():
+        script = workdir_from_payload(payload) / script
+    try:
+        script = script.resolve()
+    except OSError:
+        return False, None
+    if script != Path(__file__).resolve():
+        return False, None
+    if len(tokens) < 3 or tokens[2] != "submit-review":
+        return False, None
+    if len(tokens) != 5 or tokens[3] != "--json":
+        raise GateError(
+            "逐项审查结果必须通过单独一条命令提交，格式为 "
+            "`python3 <门禁脚本> submit-review --json '<JSON>'`"
+        )
+    if "$(" in command or "`" in command:
+        raise GateError("submit-review 命令不能包含命令替换")
+    try:
+        parsed = json.loads(tokens[4])
+    except ValueError as exc:
+        raise GateError("submit-review 的 --json 内容不是有效 JSON") from exc
+    if not isinstance(parsed, dict):
+        raise GateError("submit-review 的 JSON 顶层必须是对象")
+    return True, parsed
+
+
+def validate_checks(payload: dict[str, Any], items: list[dict[str, str]]) -> list[dict[str, str]]:
+    raw_checks = payload.get("checks")
+    if not isinstance(raw_checks, list):
+        raise GateError('逐项结果必须提供 `{"checks": [...]}` 数组')
+    expected = {item["id"]: item for item in items}
+    seen: set[str] = set()
+    validated: list[dict[str, str]] = []
+    for index, raw in enumerate(raw_checks, start=1):
+        if not isinstance(raw, dict):
+            raise GateError(f"checks 第 {index} 项不是对象")
+        item_id = raw.get("id")
+        if not isinstance(item_id, str) or item_id not in expected:
+            raise GateError(f"checks 第 {index} 项使用了未知编号：{item_id!r}")
+        if item_id in seen:
+            raise GateError(f"编号 {item_id} 重复填写")
+        seen.add(item_id)
+        status = raw.get("status")
+        if status not in VALID_REVIEW_STATUSES:
+            raise GateError(
+                f"{item_id} 的 status 必须是 pass、fixed 或 not_applicable，实际为 {status!r}"
+            )
+        evidence = raw.get("evidence")
+        if not isinstance(evidence, str):
+            raise GateError(f"{item_id} 必须填写 evidence 字符串")
+        evidence = " ".join(evidence.split()).strip()
+        normalized = evidence.strip("。.!！ ").lower()
+        if len(evidence) < 4 or normalized in GENERIC_EVIDENCE:
+            raise GateError(
+                f"{item_id} 的 evidence 太空泛。请写明核对的具体文件、段落、命令或实际观察。"
+            )
+        validated.append({
+            "id": item_id,
+            "title": expected[item_id]["title"],
+            "status": status,
+            "evidence": evidence,
+        })
+    missing = [item["id"] for item in items if item["id"] not in seen]
+    if missing:
+        raise GateError("以下清单项没有填写结果：" + "、".join(missing))
+    if len(validated) != len(items):
+        raise GateError("清单结果数量与插件内置写作 skill 不一致")
+    return validated
+
+
+def review_summary(validated: list[dict[str, str]]) -> dict[str, Any]:
+    canonical = json.dumps(validated, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return {
+        "digest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "items": {item["id"]: item["status"] for item in validated},
+        "count": len(validated),
+    }
+
+
+def pending_matches(
+    pending: dict[str, Any],
+    session: str,
+    course: Path,
+    digest: str,
+    kind: str,
+    rubric_path: Path,
+    rubric_sha256: str,
+    command_sha256: str,
+    now: int,
+) -> bool:
+    return (
+        pending.get("session") == session_key(session)
+        and pending.get("course_root") == str(course)
+        and pending.get("digest") == digest
+        and pending.get("kind") == kind
+        and pending.get("rubric_path") == str(rubric_path)
+        and pending.get("rubric_digest") == rubric_sha256
+        and pending.get("command_digest") == command_sha256
+        and int(pending.get("expires_at", 0)) > now
+    )
+
+
+def handle_review_submission(payload: dict[str, Any], review_payload: dict[str, Any]) -> Any:
+    session = str(payload.get("session_id") or "")
+    root = state_root()
+    with state_lock(root):
+        path = review_file(root, session)
+        pending = read_json(path)
+        now = int(time.time())
+        if pending is None:
+            append_audit(root, {
+                "event": "review_submitted",
+                "decision": "rejected_no_pending_review",
+            })
+            return deny_pre_tool(
+                "Datawhale 审查门禁没有找到待审查的提交。先运行一次被拦下的 whale 提交命令，"
+                "再按同类清单逐项检查。"
+            )
+        course = Path(str(pending.get("course_root", "")))
+        if not course.is_dir():
+            path.unlink(missing_ok=True)
+            return deny_pre_tool("待审查的课程目录已不存在，逐项结果没有记录。")
+
+        digest = course_digest(course)
+        rubric_path, rubric_sha256 = rubric_digest(rubric_skill_dir())
+        kind = str(pending.get("kind", ""))
+        current_command_digest = str(pending.get("command_digest", ""))
+        matches = pending_matches(
+            pending,
+            session,
+            course,
+            digest,
+            kind,
+            rubric_path,
+            rubric_sha256,
+            current_command_digest,
+            now,
+        )
+        if not matches:
+            path.unlink(missing_ok=True)
+            append_audit(root, {
+                "event": "review_submitted",
+                "decision": "rejected_stale",
+                "kind": kind,
+                "course_root": str(course),
+                "digest": digest,
+                "rubric_path": str(rubric_path),
+                "rubric_digest": rubric_sha256,
+            })
+            return deny_pre_tool(
+                "课程内容、插件内置写作 skill 或待审命令已经变化。旧的逐项结果不能复用。"
+                "请重新尝试刚才的 whale 提交命令，再从头逐项确认。"
+            )
+
+        try:
+            validated = validate_checks(review_payload, checklist_items())
+        except GateError as exc:
+            append_audit(root, {
+                "event": "review_submitted",
+                "decision": "rejected_invalid",
+                "kind": kind,
+                "course_root": str(course),
+                "digest": digest,
+                "rubric_path": str(rubric_path),
+                "rubric_digest": rubric_sha256,
+                "command_digest": current_command_digest,
+            })
+            return deny_pre_tool(f"逐项审查结果未通过门禁检查：{exc}")
+
+        summary = review_summary(validated)
+        pending["review"] = {
+            **summary,
+            "submitted_at": now,
+        }
+        write_json(path, pending)
+        append_audit(root, {
+            "event": "review_submitted",
+            "decision": "accepted",
+            "kind": kind,
+            "course_root": str(course),
+            "digest": digest,
+            "rubric_path": str(rubric_path),
+            "rubric_digest": rubric_sha256,
+            "command_digest": current_command_digest,
+            "review_digest": summary["digest"],
+            "item_count": summary["count"],
+        })
+        # Let the helper process finish. The next matching submission consumes the result.
+        return allow_silently()
+
+
+def review_reminder(items: list[dict[str, str]]) -> list[str]:
+    script = Path(__file__).resolve()
+    c01 = items[0]["id"] if items else "C01"
+    lines = [
+        "必须逐项确认：",
+        *[f"- {item['id']}　{item['title']}" for item in items],
+        "完成对实际文件、diff 和验证结果的检查后，运行下面这一条命令提交逐项结果：",
+        f"python3 {script} submit-review --json '<JSON>'",
+        f'JSON 格式：{{"checks":[{{"id":"{c01}","status":"pass","evidence":"具体文件、段落或验证依据"}}]}}',
+        "所有清单编号都必须出现一次。status 只能是 pass、fixed 或 not_applicable。"
+        "evidence 不能为空或只写“已检查”“通过”。发现问题的项目须先修正，再记为 fixed 或 pass。",
+        "门禁接受逐项结果后，原样重试刚才被拦下的 whale 命令。",
+        "人工核对在 Datawhale 编辑器里进行。不要向用户索要聊天里的“批准”或“核对确认”。",
+    ]
+    return lines
 
 
 def handle_pre_tool(payload: dict[str, Any]) -> Any:
     command = command_from_payload(payload)
     if not command:
         return allow_silently()
+
+    try:
+        recognized_submission, review_payload = parse_review_submission(command, payload)
+    except GateError as exc:
+        return deny_pre_tool(str(exc))
+    if recognized_submission:
+        return handle_review_submission(payload, review_payload)
+
     guarded, actions, composite = find_guard_action(command)
     if guarded is None:
         return allow_silently()
@@ -601,7 +817,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
         )
     if len(actions) != 1 or composite:
         return deny_pre_tool(
-            "Datawhale 审查门禁拒绝复合或间接命令。一次批准只对应一个提交动作；"
+            "Datawhale 审查门禁拒绝复合或间接命令。一次逐项审查只对应一个提交动作；"
             "请直接用单独的命令运行 `whale editor push -m ...` 或 `whale editor changes undo ...`，"
             "不要串接 `cd`、管道、重定向、子 shell 或第二条命令。"
         )
@@ -614,27 +830,56 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
     rubric_short = rubric_sha256[:12]
     command_sha256 = command_digest(command)
     kind = guarded["kind"]
+    items = checklist_items()
     root = state_root()
 
     with state_lock(root):
-        if consume_valid_approval(
-            root, session, course, digest, kind, rubric_path, rubric_sha256, command_sha256
+        path = review_file(root, session)
+        pending = read_json(path)
+        now = int(time.time())
+        if pending is not None and pending_matches(
+            pending,
+            session,
+            course,
+            digest,
+            kind,
+            rubric_path,
+            rubric_sha256,
+            command_sha256,
+            now,
         ):
-            append_audit(root, {
-                "event": "pre_tool_use",
-                "decision": "allowed_after_user_approval",
-                "kind": kind,
-                "course_root": str(course),
-                "digest": digest,
-                "rubric_path": str(rubric_path),
-                "rubric_digest": rubric_sha256,
-                "command_digest": command_sha256,
-            })
-            return allow_silently()
+            review = pending.get("review")
+            review_valid = isinstance(review, dict)
+            if review_valid:
+                expected_ids = [item["id"] for item in items]
+                stored_items = review.get("items")
+                review_valid = (
+                    isinstance(stored_items, dict)
+                    and set(stored_items) == set(expected_ids)
+                    and len(stored_items) == len(expected_ids)
+                    and all(status in VALID_REVIEW_STATUSES for status in stored_items.values())
+                    and review.get("count") == len(items)
+                    and isinstance(review.get("digest"), str)
+                    and len(review.get("digest", "")) == 64
+                )
+            if review_valid:
+                path.unlink(missing_ok=True)
+                append_audit(root, {
+                    "event": "pre_tool_use",
+                    "decision": "allowed_after_checklist",
+                    "kind": kind,
+                    "course_root": str(course),
+                    "digest": digest,
+                    "rubric_path": str(rubric_path),
+                    "rubric_digest": rubric_sha256,
+                    "command_digest": command_sha256,
+                    "review_digest": review["digest"],
+                    "item_count": review["count"],
+                })
+                return allow_silently()
 
         summary = diff_summary(course)
-        now = int(time.time())
-        pending = {
+        pending_record = {
             "session": session_key(session),
             "course_root": str(course),
             "digest": digest,
@@ -645,13 +890,13 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
             "command_digest": command_sha256,
             "kind": kind,
             "created_at": now,
-            "expires_at": now + PENDING_TTL_SECONDS,
+            "expires_at": now + REVIEW_TTL_SECONDS,
             "diff": summary,
         }
-        write_json(pending_file(root, session), pending)
+        write_json(path, pending_record)
         append_audit(root, {
             "event": "pre_tool_use",
-            "decision": "denied_needs_review",
+            "decision": "denied_needs_checklist",
             "kind": kind,
             "course_root": str(course),
             "digest": digest,
@@ -659,128 +904,33 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
             "rubric_digest": rubric_sha256,
             "command_digest": command_sha256,
         })
-        phrase = f"批准发布 {short}" if kind == "push" else f"批准撤销 {short}"
         action_name = "whale editor push" if kind == "push" else "whale editor changes undo"
         lines = [
-            f"Datawhale 审查门禁已拦截 `{action_name}`：当前内容还没有得到你的明确批准。",
+            f"Datawhale 审查门禁已拦截 `{action_name}`。先按插件内置写作 skill 逐项完成自检，不是在聊天里向用户索取批准。",
             f"课程目录：{course}",
-            f"内容摘要：{short}（完整摘要用于绑定本地内容）",
+            f"内容摘要：{short}",
             "待审改动：",
             *format_diff(summary),
             "审查依据：",
             f"- {rubric_path}（版本摘要 {rubric_short}，包含 SKILL.md 和 references 下的活动文件）",
-            "- 本门禁直接使用插件内置的 write-chinese-tutorials skill，不依赖外部副本。",
-            "- 在 Codex 中调用名为 `$datawhale-review-gate:write-chinese-tutorials`。",
-            "审查要求：",
-            "1. 代理必须先调用 `$datawhale-review-gate:write-chinese-tutorials`，或直接阅读路径下列出的插件内置 skill，再审查本次课程改动。不要改用用户目录中的同名 skill。",
-            "2. 向用户展示真实 diff、实际运行过的验证命令和结果；未验证项必须明确写“未验证”，禁止伪造结果、截图或运行记录。",
-            "3. 用户核对上面的内容摘要和审查依据版本。任何课程文件或插件内置 write-chinese-tutorials skill 改动都会使本次摘要和后续批准失效。",
-            "4. 批准还会绑定刚才被拦下的具体命令。批准后只能原样重试这条命令，修改参数或写成另一条命令都不会放行。",
-            f"用户同意后，只回复这一行：{phrase}",
-            "插件不会替用户输入批准，也不会把代理自己写的批准文字当成用户确认。",
+            "- 在 Codex 中调用 `$datawhale-review-gate:write-chinese-tutorials`。",
+            "- 不要改用用户目录中的同名 skill。",
+            *review_reminder(items),
+            "课程内容、内置 skill 或命令任一变化后，已经记录的逐项结果都会失效。",
+            "用户的人工核对会在 Datawhale 编辑器里查看提交后的修改。",
         ]
         return deny_pre_tool("\n".join(lines))
 
 
-def handle_user_prompt(payload: dict[str, Any]) -> Any:
-    prompt = payload.get("prompt")
-    if not isinstance(prompt, str):
-        return allow_silently()
-    match = APPROVAL_RE.match(prompt)
-    if match is None:
-        return allow_silently()
-
-    label, short = match.groups()
-    expected_kind = "push" if label == "批准发布" else "undo"
-    session = str(payload.get("session_id") or "")
-    root = state_root()
-
-    with state_lock(root):
-        pending_path = pending_file(root, session)
-        pending = read_json(pending_path)
-        now = int(time.time())
-        if pending is None:
-            append_audit(root, {"event": "user_prompt", "decision": "invalid_no_pending", "kind": expected_kind})
-            return {
-                "decision": "block",
-                "reason": "没有待审查的 Datawhale 提交请求，这条批准没有生效。"
-            }
-        course = Path(str(pending.get("course_root", "")))
-        if not course.is_dir():
-            pending_path.unlink(missing_ok=True)
-            return {"decision": "block", "reason": "待审课程目录已不存在，这条批准没有生效。"}
-        current_digest = course_digest(course)
-        rubric_path, rubric_sha256 = rubric_digest(rubric_skill_dir())
-        pending_valid = (
-            pending.get("session") == session_key(session)
-            and pending.get("kind") == expected_kind
-            and pending.get("short") == short
-            and pending.get("digest") == current_digest
-            and pending.get("rubric_path") == str(rubric_path)
-            and pending.get("rubric_digest") == rubric_sha256
-            and isinstance(pending.get("command_digest"), str)
-            and len(pending.get("command_digest")) == 64
-            and int(pending.get("expires_at", 0)) > now
-        )
-        if not pending_valid:
-            pending_path.unlink(missing_ok=True)
-            append_audit(root, {
-                "event": "user_prompt",
-                "decision": "invalid_stale_or_wrong_digest",
-                "kind": expected_kind,
-                "course_root": str(course),
-                "digest": current_digest,
-                "rubric_path": str(rubric_path),
-                "rubric_digest": rubric_sha256,
-            })
-            return {
-                "decision": "block",
-                "reason": "这条批准对应的摘要已失效、已过期或与当前操作不符，没有生效。代理必须先用新的内容摘要重新请求审查。"
-            }
-
-        approval = {
-            "session": session_key(session),
-            "course_root": str(course),
-            "digest": current_digest,
-            "kind": expected_kind,
-            "rubric_path": str(rubric_path),
-            "rubric_digest": rubric_sha256,
-            "rubric_short": rubric_sha256[:12],
-            "command_digest": pending["command_digest"],
-            "created_at": now,
-            "expires_at": now + APPROVAL_TTL_SECONDS,
-        }
-        write_json(approval_file(root, session), approval)
-        pending_path.unlink(missing_ok=True)
-        append_audit(root, {
-            "event": "user_prompt",
-            "decision": "approved",
-            "kind": expected_kind,
-            "course_root": str(course),
-            "digest": current_digest,
-            "rubric_path": str(rubric_path),
-            "rubric_digest": rubric_sha256,
-            "command_digest": pending["command_digest"],
-        })
-        return {
-            "hookSpecificOutput": {
-                "hookEventName": "UserPromptSubmit",
-                "additionalContext": (
-                    f"用户已明确按插件内置的 write-chinese-tutorials {rubric_sha256[:12]} 批准课程内容摘要 {short} 对应的一次性 Datawhale {expected_kind} 操作。"
-                    "请立即原样重试一次刚才被拦截的那条命令；不要修改参数或文件。批准使用一次后即失效。"
-                ),
-            }
-        }
-
-
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode == "submit-review":
+        print("Datawhale 审查门禁已处理 submit-review 请求。请原样重试刚才被拦下的命令。")
+        return 0
     try:
         payload = hook_input()
         if mode == "pre-tool-use":
             output = handle_pre_tool(payload)
-        elif mode == "user-prompt":
-            output = handle_user_prompt(payload)
         else:
             raise GateError(f"未知的 hook 模式：{mode}")
         if output:
@@ -790,11 +940,6 @@ def main() -> int:
         message = str(exc).replace("\n", " ")[:500]
         if mode == "pre-tool-use":
             deny_pre_tool(f"Datawhale 审查门禁出错，已按失败关闭策略拒绝本次提交：{message}")
-        elif mode == "user-prompt":
-            print(json.dumps({
-                "decision": "block",
-                "reason": f"Datawhale 审查门禁出错，批准没有生效：{message}",
-            }, ensure_ascii=False))
         return 0
 
 
