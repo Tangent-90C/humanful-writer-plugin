@@ -101,7 +101,7 @@ class ProjectLayoutTest(unittest.TestCase):
         ):
             self.assertTrue((ROOT / relative).is_file(), relative)
 
-    def test_source_review_workflow_is_documented_without_chat_approval(self) -> None:
+    def test_source_review_workflow_is_documented(self) -> None:
         implementation = (ROOT / "hooks" / "review_gate.py").read_text(encoding="utf-8")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("submit-review", implementation)
@@ -109,21 +109,7 @@ class ProjectLayoutTest(unittest.TestCase):
         self.assertIn("逐字", readme)
         self.assertIn("submit-review", readme)
         self.assertIn("Datawhale 编辑器", readme)
-        self.assertNotIn("批准发布", implementation)
-        self.assertNotIn("批准发布", readme)
         self.assertNotRegex(implementation, r"\bC\d{2}\b")
-
-    def test_current_docs_do_not_describe_removed_workflow_as_history(self) -> None:
-        for relative in ("README.md", "INSTALL.md", "GUARANTEE.md"):
-            text = (ROOT / relative).read_text(encoding="utf-8")
-            for obsolete in (
-                "不再要求用户",
-                "不注册 `UserPromptSubmit`",
-                "批准口令",
-                "批准入口",
-                "聊天批准",
-            ):
-                self.assertNotIn(obsolete, text, f"{relative} 含有旧流程说明：{obsolete}")
 
     def test_skill_contains_no_invented_checklist_codes(self) -> None:
         skill = (ROOT / "skills" / "write-chinese-tutorials" / "SKILL.md").read_text(

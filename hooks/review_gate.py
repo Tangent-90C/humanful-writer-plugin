@@ -861,7 +861,7 @@ def review_reminder(rule_items: list[dict[str, str]]) -> list[str]:
         "所有原文条目都必须出现一次。status 只能是 pass、fixed 或 not_applicable。"
         "evidence 不能为空或只写“已检查”“通过”。发现问题的项目须先修正，再记为 fixed 或 pass。",
         "门禁接受逐项结果后，原样重试刚才被拦下的 whale 命令。",
-        "人工核对在 Datawhale 编辑器里进行。不要向用户索要聊天里的“批准”或“核对确认”。",
+        "提交完成后，由用户在 Datawhale 编辑器核对实际修改。",
     ]
     return lines
 
@@ -979,7 +979,7 @@ def handle_pre_tool(payload: dict[str, Any]) -> Any:
         })
         action_name = "whale editor push" if kind == "push" else "whale editor changes undo"
         lines = [
-            f"Datawhale 审查门禁已拦截 `{action_name}`。先按插件内置写作 skill 逐项完成自检，不是在聊天里向用户索取批准。",
+            f"Datawhale 审查门禁已拦截 `{action_name}`。先按插件内置写作 skill 逐项完成自检。",
             f"课程目录：{course}",
             f"内容摘要：{short}",
             "待审改动：",

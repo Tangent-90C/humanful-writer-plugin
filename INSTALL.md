@@ -16,7 +16,7 @@ codex plugin add datawhale-review-gate@datawhale-review-gate
 codex plugin list
 ```
 
-插件列表应显示 `datawhale-review-gate@datawhale-review-gate`，当前版本为 `1.4.1`，状态为 `enabled: true`。
+插件列表应显示 `datawhale-review-gate@datawhale-review-gate`，当前版本为 `1.4.2`，状态为 `enabled: true`。
 
 ## 从本地源码安装
 

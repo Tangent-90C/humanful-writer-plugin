@@ -141,14 +141,14 @@ class GateTest(unittest.TestCase):
         self.assertIsNone(submitted)
         return source_ids
 
-    def test_push_uses_verbatim_skill_items_not_chat_approval(self) -> None:
+    def test_push_uses_verbatim_skill_items(self) -> None:
         reason = self.request_review()
         source_ids = self.source_ids(reason)
         self.assertEqual(len(source_ids), 4)
         self.assertIn("站在第一次读到这里的人身边。", reason)
         self.assertIn("必要细节要解释因果或提供判断依据。", reason)
         self.assertIn("Datawhale 编辑器", reason)
-        self.assertNotIn("批准发布", reason)
+        self.assertIn("由用户在 Datawhale 编辑器核对实际修改", reason)
         self.assertNotRegex(reason, r"\bC\d{2}\b")
         self.assertNotIn("本节只说明提交前确认流程", reason)
         self.assertNotIn("01　示例", reason)
