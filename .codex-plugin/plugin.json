@@ -1,6 +1,6 @@
 {
   "name": "datawhale-review-gate",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "内置 write-chinese-tutorials skill，按课程内容和内置写作规范强制审查后，才允许 Codex 提交或撤销 Datawhale 课程修改。",
   "author": {
     "name": "jianuo"

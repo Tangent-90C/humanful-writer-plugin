@@ -59,6 +59,45 @@ class ProjectLayoutTest(unittest.TestCase):
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, rf"(?m)^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$")
 
+    def test_examples_index_matches_top_level_headings(self) -> None:
+        examples = (ROOT / "skills" / "write-chinese-tutorials" / "references" / "examples.md").read_text(
+            encoding="utf-8"
+        )
+        headings = re.findall(r"^## (.+)$", examples, flags=re.MULTILINE)
+        intro = examples.split("\n## ", 1)[0]
+        index_anchors = re.findall(r"^- \[[^\]]+\]\(#([^)]+)\)$", intro, flags=re.MULTILINE)
+
+        def slug(heading: str) -> str:
+            cleaned = re.sub(r"[^\w\s-]", "", heading.lower())
+            return re.sub(r"\s+", "-", cleaned.strip())
+
+        self.assertEqual(index_anchors, [slug(heading) for heading in headings])
+
+    def test_skill_examples_do_not_embed_draft_provenance(self) -> None:
+        examples = (ROOT / "skills" / "write-chinese-tutorials" / "references" / "examples.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("CC BY-SA", examples)
+        self.assertNotIn("来源说明", examples)
+        self.assertNotRegex(examples, r"文档 \d{3,}")
+        self.assertNotRegex(examples, r"20\d{2} 年 \d{1,2} 月 \d{1,2} 日")
+
+    def test_skill_links_resolve_to_example_headings(self) -> None:
+        examples = (ROOT / "skills" / "write-chinese-tutorials" / "references" / "examples.md").read_text(
+            encoding="utf-8"
+        )
+        skill = (ROOT / "skills" / "write-chinese-tutorials" / "SKILL.md").read_text(encoding="utf-8")
+        headings = set(re.findall(r"^## (.+)$", examples, flags=re.MULTILINE))
+
+        def slug(heading: str) -> str:
+            cleaned = re.sub(r"[^\w\s-]", "", heading.lower())
+            return re.sub(r"\s+", "-", cleaned.strip())
+
+        anchors = re.findall(r"references/examples\.md#([^)]+)", skill)
+        self.assertTrue(anchors)
+        for anchor in anchors:
+            self.assertIn(anchor, {slug(heading) for heading in headings}, anchor)
+
     def test_repository_community_files_exist(self) -> None:
         for relative in (
             "CONTRIBUTING.md",
